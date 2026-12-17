@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { NoteTree } from '../../tools/client/src/tree.ts';
 import { poseidon2, poseidon3 } from '../../tools/client/src/poseidon.ts';
-import { FIELD_ORDER, toWord } from '../../tools/client/src/field.ts';
+import { FIELD_ORDER, memoInput, toWord } from '../../tools/client/src/field.ts';
 
 const require = createRequire(import.meta.url);
 const dir = new URL('./build/circuit/', import.meta.url);
@@ -15,13 +15,17 @@ const note = (amount: bigint, secret: bigint, asset = 123n): Note => {
   const commitment = poseidon3(secret, amount, asset);
   return { amount, secret, asset, commitment, nullifier: poseidon2(secret, commitment) };
 };
-function input(a = note(40n, 101n), b = note(30n, 102n), pay = 60n, change = 10n) {
+// The fixture's payment message: the largest the vault takes (8,192 bytes), so the tests
+// measure the most expensive message. The proof binds its word, not the bytes.
+export const FIXTURE_MEMO = new Uint8Array(8192).fill(7);
+function input(a = note(40n, 101n), b = note(30n, 102n), pay = 60n, change = 10n, memo = FIXTURE_MEMO) {
   const tree = new NoteTree();
   tree.insert(a.commitment);
   tree.insert(b.commitment);
   return {
     root: tree.root(), nullifiers: [a.nullifier, b.nullifier],
     newCommitment0: poseidon3(201n, pay, a.asset), newCommitment1: poseidon3(202n, change, a.asset),
+    memo: memoInput(memo),
     secretIn: [a.secret, b.secret], amountIn: [a.amount, b.amount], asset: a.asset,
     pathElements: [tree.path(0).pathElements, tree.path(1).pathElements],
     pathIndices: [tree.path(0).pathIndices, tree.path(1).pathIndices],
@@ -30,7 +34,7 @@ function input(a = note(40n, 101n), b = note(30n, 102n), pay = 60n, change = 10n
 }
 const good = input();
 const witness = await calc.calculateWitness(good, true);
-assert.deepEqual(witness.slice(1, 6), [good.root, ...good.nullifiers, good.newCommitment0, good.newCommitment1]);
+assert.deepEqual(witness.slice(1, 7), [good.root, ...good.nullifiers, good.newCommitment0, good.newCommitment1, good.memo]);
 await writeFile(new URL('transfer2.wtns', dir), Buffer.from(await calc.calculateWTNSBin(good, true)));
 const after = new NoteTree();
 after.insert(note(40n, 101n).commitment);
@@ -44,7 +48,13 @@ await writeFile(new URL('state.pub', dir), Buffer.concat([
 for (const v of [input(undefined, undefined, 70n, 0n), input(note((1n << 127n) - 1n, 101n), note(1n, 102n), (1n << 127n) - 1n, 1n)]) {
   await calc.calculateWitness(v, true);
 }
-const checks: string[] = ['40 + 30 pays 60 with 10 change', 'exact payment with zero change', 'i128 maximum amount'];
+// Any message gives a valid witness; the public input decides which one the vault accepts.
+for (const m of [new Uint8Array(), new TextEncoder().encode('encrypted memo')]) {
+  const v = input(undefined, undefined, undefined, undefined, m);
+  assert.equal((await calc.calculateWitness(v, true))[6], v.memo);
+}
+const checks: string[] = ['40 + 30 pays 60 with 10 change', 'exact payment with zero change', 'i128 maximum amount',
+  'the memo word is public input 6', 'empty and short messages'];
 const invalid: [string, ReturnType<typeof input>][] = [
   ['duplicate note', input(note(40n, 101n), note(40n, 101n), 60n, 20n)],
   ['mixed assets', input(note(40n, 101n), note(30n, 102n, 124n))],

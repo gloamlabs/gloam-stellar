@@ -19,7 +19,7 @@ fn check_combine(env: &Env, root: &BytesN<32>, nullifier0: &BytesN<32>, nullifie
         for n in [&nullifier0, &nullifier1] {
             ensure(&env, !flag(&env, &Key::Spent((*n).clone())), Error::AlreadySpent);
         }
-        ensure(&env, flag(&env, &Key::Root(root.clone())), Error::UnknownRoot);
+        ensure(&env, known_root(&env, root), Error::UnknownRoot);
 }
 fn apply_combine(env: Env, nullifier0: BytesN<32>, nullifier1: BytesN<32>,
     payment: BytesN<32>, change: BytesN<32>, memo: Bytes) -> u32 {

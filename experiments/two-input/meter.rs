@@ -9,11 +9,11 @@ fn bytes(ext: &str) -> std::vec::Vec<u8> {
     std::fs::read(format!("{}/../../fixtures/transfer2.{ext}", env!("CARGO_MANIFEST_DIR"))).unwrap()
 }
 fn setup(env: &Env) -> (pq::Client<'static>, Vec<BytesN<32>>) {
-    let id = env.register(pq::WASM, (4u32,));
+    let id = env.register(pq::WASM, (6u32,));
     let client = pq::Client::new(env, &id);
     let blob = bytes("pqc");
     let digest: [u8; 32] = Keccak256::digest(&blob).into();
-    assert_eq!(digest, gloam_pq_verify::Circuit::from_id(4).unwrap().digest());
+    assert_eq!(digest, gloam_pq_verify::Circuit::from_id(6).unwrap().digest());
     for (i, chunk) in blob.chunks(60_000).enumerate() {
         client.load(&(i as u32), &Bytes::from_slice(env, chunk));
     }
