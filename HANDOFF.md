@@ -121,3 +121,29 @@ submissions across restarts, add retained history and TTL monitoring, and
 connect wallet signing and proof generation on desktop and mobile testnet.
 Do not release a reservation just because a receipt or an event is missing.
 No production deployment or audit. Two inputs still require the experimental vault.
+
+## 17 December 2026, vault hardening for mainnet (branch `vault-hardening`)
+
+Three fixes from the 17 December review, on a branch from `pq-verifier` e265123,
+for a PR into `pq-verifier`. See README "Hardening for mainnet".
+
+- The transfer proof binds the payment message: circuit 5 (`circuits/`), and
+  circuit 6 for the two-input statement. The vault computes the memo word from
+  the message it posts. The constructor now requires a circuit 5 verifier.
+- Recent roots: the last 256, inside the tree entry. No per-root keys, so a
+  call simulated before another insert lands still applies. The client
+  re-simulates and resends only the final call on a resource or footprint failure.
+- Prepared two-input receipts live the day they record. `vault.py --mainnet`
+  builds without the direct `transfer2`.
+
+Checks: `make test` passes 48 Rust tests (one fixture helper ignored);
+`npm test` 32 and typecheck in `tools/client`; two-input `vault.py` 15 tests,
+`vault.py --mainnet` 9. Ports of the new regression tests fail on e265123.
+Fresh testnet runs completed: one input in testnet/vault/2026-12-17T14-52-12-041Z/,
+two inputs in experiments/two-input/testnet/2026-12-17T14-45-41-002Z/.
+
+The apps still use the old vaults. Moving them needs a new app vault from the
+experiment build, the circuit 5 and 6 verifiers, the new prover and circuit
+pins from `browser.py`, the memo passed into proving (sealed first), the five
+call inputs sliced from six public inputs, and a renewal inventory without
+`Root` entries. Deploy the web circuit files before the phone build.
