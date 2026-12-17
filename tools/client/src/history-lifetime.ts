@@ -7,7 +7,9 @@ import { TESTNET } from "./stellar.ts";
 import { mode, plan, TARGET, vaultEntries } from "./renewal.ts";
 const run = mode(process.argv.slice(2));
 const renew = run !== "inspect";
-const app = JSON.parse(readFileSync(new URL("../../../experiments/two-input/app-testnet.json", import.meta.url), "utf8"));
+const legacy = process.env.STELLAR_LEGACY === "1";
+const file = legacy ? "legacy-testnet.json" : "app-testnet.json";
+const app = JSON.parse(readFileSync(new URL("../../../experiments/two-input/" + file, import.meta.url), "utf8"));
 const server = new rpc.Server(TESTNET.rpcUrl);
 if (app.network !== "testnet" || (await server.getNetwork()).passphrase !== Networks.TESTNET)
   throw Error("Wrong network");
@@ -17,7 +19,7 @@ const records: unknown[] = [];
 const verifiers = new Set<string>([...Object.values(app.verifiers as Record<string, string>), app.combine]);
 const codes = new Set([app.code_hash,
   "a5b5a7e29cc0ee9c1c1731672aabb78d6ad55d4896dcf58c2fbf5d4c80a8ab35",
-  "7bd58fe23657837c00d115744480c6771438deef2cef4c495dbbefecaa60ed2b"]);
+  legacy ? "7bd58fe23657837c00d115744480c6771438deef2cef4c495dbbefecaa60ed2b" : app.verifier_code_hash]);
 for (const contract of verifiers) {
   const tx = new TransactionBuilder(new Account(app.owner, "0"), { fee: "1000", networkPassphrase: Networks.TESTNET })
     .addOperation(Operation.invokeContractFunction({ contract, function: "ready", args: [] })).setTimeout(120).build();
@@ -48,7 +50,7 @@ do {
   for (const key of [...footprint.readOnly, ...footprint.readWrite]) keys.set(key.toXDR("base64"), key);
 } while (scanned < count);
 
-for (const key of vaultEntries(app.contract, Object.values(app.assets), records)) keys.set(key.toXDR("base64"), key);
+for (const key of vaultEntries(app.contract, Object.values(app.assets), records, legacy)) keys.set(key.toXDR("base64"), key);
 const rows = [];
 const list = [...keys.values()];
 const due: xdr.LedgerKey[] = [];
@@ -67,7 +69,7 @@ for (let i = 0; i < list.length; i += 50) {
       const k = key.value.key;
       const instance = k.type === "scvLedgerKeyContractInstance";
       const kind = instance ? "Instance" : scValToNative(k)[0];
-      const allowed = contract === app.contract ? ["Tree", "Record", "Instance", "Asset", "Seen", "Spent", "Root"] : ["Instance", "Blob"];
+      const allowed = contract === app.contract ? ["Tree", "Record", "Instance", "Asset", "Seen", "Spent", ...(legacy ? ["Root"] : [])] : ["Instance", "Blob"];
       if (!allowed.includes(kind) || key.value.durability !== xdr.ContractDataDurability.persistent) throw Error("Unexpected storage key");
       rows.push({ contract, kind, keyXdr: instance ? undefined : k.toXDR("base64"), until, remaining, action });
     } else if (key.type === "contractCode") {

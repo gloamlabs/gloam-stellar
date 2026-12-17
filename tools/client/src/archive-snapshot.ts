@@ -141,7 +141,6 @@ if (seen !== inventory.count) throw Error("Incomplete snapshot");
 const methods = new Map([
   ["Spent", "is_spent"],
   ["Seen", "is_seen"],
-  ["Root", "is_known_root"],
   ["Asset", "asset"],
 ]);
 for (const row of rows) {

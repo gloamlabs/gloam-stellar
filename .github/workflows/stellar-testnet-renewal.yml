@@ -15,6 +15,13 @@ concurrency:
 jobs:
   renew:
     if: github.ref == 'refs/heads/pq-verifier'
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        legacy: ["0", "1"]
+    env:
+      STELLAR_LEGACY: ${{ matrix.legacy }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:

@@ -58,8 +58,7 @@ The memo-bound transfer verifier is `CCDVQVRCZA3LNAOCKIDIRHFPLNNW5U3OW3WJQRKOWMK
 (circuit 6), both from the experiment's verifier build. Against the morning's one-input
 run on the earlier code, the shield's charged fee went from 0.0814 to 0.0788 XLM and the
 private send's from 0.0649 to 0.0600 XLM, each writing one entry fewer. The private send
-declared 341,904,941 instructions (85.5% of the limit). The apps still point at the earlier
-vaults.
+declared 341,904,941 instructions (85.5% of the limit). The hardened [app testnet vault](experiments/two-input/app-testnet.json) uses both new verifiers. The prior vault remains available for withdrawals.
 
 ## Vault result, 16 December 2026
 

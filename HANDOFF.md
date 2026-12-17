@@ -142,8 +142,9 @@ Checks: `make test` passes 48 Rust tests (one fixture helper ignored);
 Fresh testnet runs completed: one input in testnet/vault/2026-12-17T14-52-12-041Z/,
 two inputs in experiments/two-input/testnet/2026-12-17T14-45-41-002Z/.
 
-The apps still use the old vaults. Moving them needs a new app vault from the
-experiment build, the circuit 5 and 6 verifiers, the new prover and circuit
-pins from `browser.py`, the memo passed into proving (sealed first), the five
-call inputs sliced from six public inputs, and a renewal inventory without
-`Root` entries. Deploy the web circuit files before the phone build.
+The app testnet deployment at ledger 6300168 uses the hardened two-input
+build and the memo-bound verifiers from the recorded testnet experiment.
+Deployment and code hashes are in experiments/two-input/app-testnet.json.
+The previous instance remains in legacy-testnet.json for withdrawal and recovery.
+The scheduled inventory inspects both, using STELLAR_LEGACY=1 for the previous
+instance only. Only that version stores individual Root entries.

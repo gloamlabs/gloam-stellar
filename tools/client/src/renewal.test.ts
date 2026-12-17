@@ -15,7 +15,7 @@ test("default is read-only, automatic renewals leave healthy entries alone", () 
   for (const ttl of [null, 0, -1, NaN]) assert.equal(plan(ttl, auto), "check restoration");
 });
 
-test("inventory covers settled notes, spent markers, roots and asset accounting", () => {
+test("inventory covers settled notes, spent markers and asset accounting", () => {
   const id = Keypair.random().publicKey();
   const word = (n: number) => Buffer.alloc(32, n);
   const keys = vaultEntries(id, [id], [
@@ -28,8 +28,9 @@ test("inventory covers settled notes, spent markers, roots and asset accounting"
     assert.equal(k.type, "contractData");
     return scValToNative(k.value.key)[0];
   });
-  assert.deepEqual(tags, ["Asset", "Root", "Root", "Seen", "Root", "Seen", "Seen", "Spent",
-    "Root", "Seen", "Seen", "Spent", "Spent", "Spent"]);
+  assert.deepEqual(tags, ["Asset", "Seen", "Seen", "Seen", "Spent", "Seen", "Seen", "Spent", "Spent", "Spent"]);
+  // Only pre-migration vaults have standalone root keys, including the empty root.
+  assert.equal(vaultEntries(id, [], [["Deposit", 1, 0, word(1), word(2)]], true).length, 3);
   assert.equal(new Set(keys.map(k => k.toXDR("base64"))).size, keys.length);
   for (const bad of [["Stage"], ["Withdrawal", 1, word(0).slice(1)], ["Payment", 1, 1, word(1), word(2), word(3), []]])
     assert.throws(() => vaultEntries(id, [], [bad]));

@@ -19,7 +19,7 @@ export function plan(remaining: number | null, run: ReturnType<typeof mode>) {
 
 // These persistent keys are not in the history read footprint. Derive them
 // from the settled rows. Neither temporary proof parts nor receipts belong here.
-export function vaultEntries(vault: string, assets: string[], rows: unknown[]) {
+export function vaultEntries(vault: string, assets: string[], rows: unknown[], legacy = false) {
   const keys: xdr.LedgerKey[] = [];
   function add(kind: string, value: xdr.ScVal) {
     keys.push(xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({
@@ -33,7 +33,7 @@ export function vaultEntries(vault: string, assets: string[], rows: unknown[]) {
     add(kind, xdr.ScVal.scvBytes(Buffer.from(value)));
   }
   for (const asset of assets) add("Asset", Address.fromString(asset).toScVal());
-  word("Root", toWord(new NoteTree().root()));
+  if (legacy) word("Root", toWord(new NoteTree().root()));
   for (const row of rows) {
     if (!Array.isArray(row)) throw Error("Malformed record");
     if (row[0] === "Withdrawal") {
@@ -41,7 +41,7 @@ export function vaultEntries(vault: string, assets: string[], rows: unknown[]) {
       continue;
     }
     if (row[0] !== "Payment" && row[0] !== "Deposit") throw Error("Unknown record");
-    word("Root", row[3]);
+    if (legacy) word("Root", row[3]);
     word("Seen", row[4]);
     if (row[0] === "Payment") {
       word("Seen", row[5]);

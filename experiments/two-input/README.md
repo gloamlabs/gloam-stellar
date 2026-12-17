@@ -166,7 +166,7 @@ own checks/tree writes, storage limits and live network simulation must also fit
 
 ## Testnet app deployment
 
-`app-testnet.json` pins the separate app vault, deployed at ledger 6297647.
+`app-testnet.json` pins the separate app vault, deployed at ledger 6300168.
 Only this build writes a persistent history alongside successful deposits,
 payments (one or two inputs) and withdrawals. It retains the existing public
 event fields, including the encrypted memo. No private opening is recorded.
@@ -201,7 +201,7 @@ tops up all live entries below the target. Both print the pre-renewal inventory
 and check each batch after settlement. Each batch uses at most 5 test XLM.
 Large code and verifier entries are processed separately.
 
-Coverage includes the app vault, tree, assets, roots, commitment and spend
+Coverage includes the app vault, tree with recent roots, assets, commitment and spend
 markers, activity records and all four verifiers with their code and blob
 parts. The inventory excludes temporary staging data, prepared receipts,
 governance proposals and external token contracts. A changed deployment
@@ -225,12 +225,18 @@ one prover WASM for shield, unshield, the memo-bound transfer (5) and this
 statement (6), and prints SHA-256 pins for the browser and phone. It writes new
 file names (`pq/stellar-memo-prover.wasm`, `pq/transfer_memo.pqc`,
 `transfer_memo.wasm`, `pq/transfer2_memo.pqc`, `transfer2_memo.wasm`) because
-browsers cache the old ones. The app vault in `app-testnet.json` uses the first
-statement and per-root entries; moving the apps means a new vault, new transfer
-and combine verifiers, these pins, and updating the renewal inventory, which
-lists that vault's `Root` entries (a new vault keeps its roots in the tree entry). The testnet apps use
+browsers cache the old ones. The app vault uses both new verifiers. The
+withdrawal-only view uses the previous `legacy-testnet.json` deployment.
+The renewal workflow checks both and derives standalone root entries only
+for the previous vault. Use `STELLAR_LEGACY=1` for its inventory.
+
+To reproduce the app deployment with fresh disposable test accounts, run
+`node src/deploy-app-testnet.ts testnet /path/to/gloam_vault.wasm /tmp/new-manifest.json`
+from tools/client. This creates another testnet instance and requires the
+pinned code and verifier contracts from the recorded experiment to be live.
+The testnet apps use
 `prepare2` followed by `settle2`. The standard SDK remains separate.
-The updated compiled vault passed 12 focused tests. The app round trips
+On the previous deployment the app round trips
 settled [XLM](https://stellar.expert/explorer/testnet/tx/a6ed30c1bf098df78516e64eee27394c4f7249acbf0389c571f0b95cee076906)
 and [USDC](https://stellar.expert/explorer/testnet/tx/1ed404c7fa0608085dfa005cdadee78353c33598a05db30bacef3042b96fcf26)
 from two deposits with recipient and change withdrawals.
