@@ -1,0 +1,13 @@
+[workspace]
+
+[package]
+name = "archive-rehearsal"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+soroban-env-host = { version = "=30.0.1", features = ["recording_mode"] }
+sha2 = "0.10"
+serde_json = "1"
+hex = "0.4"
