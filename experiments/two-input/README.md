@@ -159,9 +159,18 @@ requires a fresh deployment. Persistent entries can be archived.
 
 Run `node src/history-lifetime.ts` from `tools/client` to inventory live
 history keys, instance, code and tree. Save its JSON before expiry. Exit 2
-flags entries for maintenance. This read-only command neither renews entries
-nor covers verifier and unrelated vault state. Use the Stellar CLI on testnet
-with a dedicated test signer to extend data before expiry, for example
+flags entries for maintenance below 500,000 remaining ledgers. For a manual
+renewal, run `node src/history-lifetime.ts --renew-testnet` during a quiet
+period. This prints the pre-renewal inventory, uses a fresh Friendbot account
+only if needed, and extends live entries to 1,000,000 ledgers in batches of
+up to 16. Each batch is capped at 5 test XLM and checked after settlement.
+Run the read-only inventory again to see the new lifetimes. No scheduler is
+installed. Maintain verifier and unrelated vault state separately.
+
+The first two [renewal](https://stellar.expert/explorer/testnet/tx/f98597cead6fae387e59514ec1fe863a3fde48dc59728eea78bdcdd64d26a888)
+[batches](https://stellar.expert/explorer/testnet/tx/f8333bf14d9cb7189088467758aed30d5c2c1d730c3333e22a62cf563bb65a00)
+confirmed 17 entries across ledgers 6297771 and 6297772. To extend a single
+data entry with the Stellar CLI and a dedicated test signer, run
 
 ```sh
 stellar contract extend --network testnet --source-account "$TEST_SIGNER" --id "$VAULT" --key-xdr "$KEY_XDR" --durability persistent --ledgers-to-extend 1000000
