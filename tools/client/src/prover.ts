@@ -1,11 +1,12 @@
 // Post-quantum proofs for the vault's three calls, from Gloam's prover (vendor/pq-prover.mjs and
-// pq_prover.wasm). Each proof is checked locally against the public inputs the vault will
+// stellar_prover.wasm, the monorepo prover with the memo-bound transfer added by
+// circuits/build.py). Each proof is checked locally against the public inputs the vault will
 // compute before anything is sent.
 import * as pq from "../vendor/pq-prover.mjs";
 import type { Circuit, ProverFiles } from "./artifacts.ts";
 import type { Note } from "./note.ts";
 import type { MerklePath } from "./tree.ts";
-import { addressInput } from "./field.ts";
+import { addressInput, memoInput } from "./field.ts";
 
 export type Proof = { circuit: Circuit; proof: Uint8Array; publicInputs: bigint[] };
 
@@ -47,19 +48,23 @@ export class Prover {
 
   /**
    * Private send: spend `input` (at `path` under `root`) into `payment` and `change`, same asset,
-   * amounts adding up. Public inputs [root, nullifier, payment, change].
+   * amounts adding up, with the payment message `memo` (the exact bytes the vault will post;
+   * seal it first). Public inputs [root, nullifier, payment, change, memoInput(memo)].
    */
-  transfer(args: { root: bigint; input: Note; path: MerklePath; payment: Note; change: Pick<Note, "asset" | "amount" | "secret" | "commitment"> }): Promise<Proof> {
-    const { root, input, path, payment, change } = args;
+  transfer(args: { root: bigint; input: Note; path: MerklePath; payment: Note; change: Pick<Note, "asset" | "amount" | "secret" | "commitment">; memo: Uint8Array }): Promise<Proof> {
+    const { root, input, path, payment, change, memo } = args;
+    if (!(memo instanceof Uint8Array)) throw new Error("A private send proves its payment message: seal the memo first.");
+    const m = memoInput(memo);
     if (payment.asset !== input.asset || change.asset !== input.asset) throw new Error("A private send keeps the asset.");
     if (payment.amount + change.amount !== input.amount) throw new Error("Payment and change must add up to the note spent.");
     return this.prove(
-      "transfer",
+      "transfer_memo",
       {
         root: s(root),
         nullifier: s(input.nullifier),
         newCommitment0: s(payment.commitment),
         newCommitment1: s(change.commitment),
+        memo: s(m),
         secretIn: s(input.secret),
         amountIn: s(input.amount),
         asset: s(input.assetInput),
@@ -70,7 +75,7 @@ export class Prover {
         secretChange: s(change.secret),
         amountChange: s(change.amount),
       },
-      [root, input.nullifier, payment.commitment, change.commitment]
+      [root, input.nullifier, payment.commitment, change.commitment, m]
     );
   }
 

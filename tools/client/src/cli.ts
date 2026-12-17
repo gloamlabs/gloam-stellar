@@ -26,10 +26,16 @@ const chain = new Chain(TESTNET);
 const payer = Keypair.random();
 const recipient = Keypair.random();
 const treasury = Keypair.random();
-// The deployed phase-one verifiers have immutable code and pinned circuit blobs.
+// The deployed verifiers have immutable code and pinned circuit blobs. Shield and unshield are
+// the phase-one verifiers (tools/testnet.sh). The private send's is for the memo-bound circuit 5
+// (fixtures/transfer_memo.pqc): deployed and loaded on 17 December by the two-input experiment's
+// run (experiments/two-input/testnet/2026-12-17T14-45-41-002Z), from the experiment's verifier
+// build, which keeps its entries 1,000,000 ledgers. A verifier built here keeps them 3,000,000,
+// and that first rent is more than one transaction's fee field can carry from this client;
+// deploy one with the Stellar CLI, as tools/testnet.sh does for the others.
 const verifiers = {
   shield: "CBOGOFKXQBURSPNLBACTZF574DZAYPNARHBGO3ELTG3SRJ6AF32MBDEH",
-  transfer: "CCSQD2FCI7L4NGYRWWW6KCOWRG3LY6JFM6UXAFCB7GENR47NDLMGRXCC",
+  transfer: "CCDVQVRCZA3LNAOCKIDIRHFPLNNW5U3OW3WJQRKOWMKES7ZTGAHZ77D6",
   unshield: "CBAFEO2BFYLELHBOIM6JS4LYNDVBAPN74GTOTIDO4E6FHONVGM5VTDZL",
 };
 // Circle's documented Stellar testnet issuer; never a configurable mainnet asset.
@@ -92,7 +98,8 @@ try {
   const memo = await sealPayment(payment, vault.id, receiveKey.tag);
   const senderKey = await generateReceiveKey({ postQuantum: true });
   await saveChange(out, vault, plan, memo, senderKey);
-  const send = await prover.transfer({ root: plan.root, input, path, payment, change: plan.changeOutput });
+  // The proof binds the sealed message: seal first, then prove.
+  const send = await prover.transfer({ root: plan.root, input, path, payment, change: plan.changeOutput, memo });
   assert.equal(plan.root, await vault.root(payer.publicKey()));
   assert.equal(await vault.isSpent(payer.publicKey(), input.nullifier), false);
   await vault.transfer("private-send", payer, send, memo);

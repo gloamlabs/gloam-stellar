@@ -60,6 +60,9 @@ try {
   const verifierWasm = await readFile(join(built, 'gloam_pq_verifier.wasm'));
   const vaultWasm = await readFile(join(built, 'gloam_vault.wasm'));
   const blob = await readFile(join(experiment, 'build/fixtures/transfer2.pqc'));
+  const memoBlob = await readFile(join(root, 'fixtures/transfer_memo.pqc'));
+  const params = JSON.parse(await readFile(join(experiment, 'build/result.json'), 'utf8')) as { circuit_id: number };
+  assert.equal(params.circuit_id, 6, 'Rebuild the two-input experiment (run.py) for the memo-bound circuit');
   for (const k of [payer, recipient, treasury]) await chain.fund(k.publicKey());
   if (symbol === 'USDC') {
     for (const [name, k] of [['payer', payer], ['recipient', recipient], ['treasury', treasury]] as const) {
@@ -70,14 +73,21 @@ try {
       destAsset: token, destAmount: '1', path: [],
     }), { classic: true });
   }
+  // Both private sends bind their message (circuit 5 for one input, 6 for two): deploy their
+  // verifiers from the experiment's verifier build and load the pinned blobs. Shield and
+  // unshield reuse the deployed phase-one verifiers.
   const verifierCode = await chain.upload('upload-two-input-verifier', payer, verifierWasm);
-  const verifier = await chain.create('deploy-two-input-verifier', payer, verifierCode, [u32(4)]);
+  const verifier = await chain.create('deploy-two-input-verifier', payer, verifierCode, [u32(6)]);
   for (let offset = 0, i = 0; offset < blob.length; offset += 60_000, i++) {
     await chain.invoke(`load-two-input-${i}`, payer, verifier.id, 'load', [u32(i), bytes(blob.subarray(offset, offset + 60_000))]);
   }
+  const memoVerifier = await chain.create('deploy-transfer-memo-verifier', payer, verifierCode, [u32(5)]);
+  for (let offset = 0, i = 0; offset < memoBlob.length; offset += 60_000, i++) {
+    await chain.invoke(`load-transfer-memo-${i}`, payer, memoVerifier.id, 'load', [u32(i), bytes(memoBlob.subarray(offset, offset + 60_000))]);
+  }
   const verifiers = {
     shield: 'CBOGOFKXQBURSPNLBACTZF574DZAYPNARHBGO3ELTG3SRJ6AF32MBDEH',
-    transfer: 'CCSQD2FCI7L4NGYRWWW6KCOWRG3LY6JFM6UXAFCB7GENR47NDLMGRXCC',
+    transfer: memoVerifier.id,
     unshield: 'CBAFEO2BFYLELHBOIM6JS4LYNDVBAPN74GTOTIDO4E6FHONVGM5VTDZL',
   };
   const vaultCode = await chain.upload('upload-combine-vault', payer, vaultWasm);
@@ -85,7 +95,7 @@ try {
     ...constructorArgs(payer.publicKey(), verifiers, 50, treasury.publicKey(), [{ asset, perDeposit: 100_000_000n, total: 1_000_000_000n }]),
     addr(verifier.id),
   ]);
-  Object.assign(manifest, { vault: deployed.id, verifier: verifier.id, verifier_code_hash: verifierCode.toString('hex'), vault_code_hash: vaultCode.toString('hex') });
+  Object.assign(manifest, { vault: deployed.id, verifier: verifier.id, transfer_memo_verifier: memoVerifier.id, verifier_code_hash: verifierCode.toString('hex'), vault_code_hash: vaultCode.toString('hex') });
   await save();
   const vault = new Vault(chain, deployed.id, deployed.record.ledger);
   const prover = new Prover(await loadProverFiles());
@@ -101,7 +111,10 @@ try {
   assert.equal(plan.kind, 'pair');
   const { payment, change } = plan;
   assert.ok(change && change.amount === unit);
-  const { input, publicInputs } = twoInputWitness(plan);
+  // The proof binds the sealed message, so seal it before proving.
+  const receiveKey = await generateReceiveKey({ postQuantum: true });
+  const memo = await sealPayment(payment, vault.id, receiveKey.tag);
+  const { input, publicInputs } = twoInputWitness(plan, memo);
   const calculator = await witnessBuilder(await readFile(join(experiment, 'build/circuit/transfer2_js/transfer2.wasm')));
   const witness = join(temporary, 'input.wtns');
   const proofFile = join(temporary, 'transfer2.proof');
@@ -112,18 +125,22 @@ try {
   await exec(cli, ['verify', 'transfer2', circuit, proofFile, ...publicInputs.map(String)]);
   const proof = await readFile(proofFile);
   manifest.proof_bytes = proof.length;
-  const receiveKey = await generateReceiveKey({ postQuantum: true });
-  const memo = await sealPayment(payment, vault.id, receiveKey.tag);
   const senderKey = await generateReceiveKey({ postQuantum: true });
   await saveChange(output, vault, plan, memo, senderKey);
   assert.equal(plan.root, await vault.root(payer.publicKey()));
   for (const { note } of plan.inputs) assert.equal(await vault.isSpent(payer.publicKey(), note.nullifier), false);
   const staged = await vault.stage('stage-combined-payment', payer, proof);
-  const args = [addr(payer.publicKey()), bytes(staged.hash), u32(staged.parts), bytes(staged.tail), ...publicInputs.map(word), bytes(memo)];
-  const settlement = [addr(payer.publicKey()), ...publicInputs.map(word), bytes(memo)];
+  // The call takes the first five public inputs; the vault computes the sixth from `memo`.
+  const callInputs = publicInputs.slice(0, 5).map(word);
+  const args = [addr(payer.publicKey()), bytes(staged.hash), u32(staged.parts), bytes(staged.tail), ...callInputs, bytes(memo)];
+  const settlement = [addr(payer.publicKey()), ...callInputs, bytes(memo)];
   if (direct) {
-    await chain.invoke('combined-payment', payer, vault.id, 'transfer2', args);
+    await chain.invoke('combined-payment', payer, vault.id, 'transfer2', args, { resendIfStale: true });
   } else {
+    // The staged proof with another message is refused as an invalid proof: the proof binds
+    // the message, so nobody who copies it can settle it with theirs.
+    const copied = [...args.slice(0, -1), bytes(Buffer.from('wrong memo'))];
+    assert.match(String(await chain.simulateError(payer.publicKey(), vault.id, 'prepare2', copied)), /Error\(Contract, #7\)/, 'A copied proof with another memo must fail');
     const ids = { network: 'testnet' as const, payer: payer.publicKey(), vault: vault.id };
     const prepared = await chain.invoke('prepare-combined-payment', payer, vault.id, 'prepare2', args, {
       beforeBroadcast: prepare => saveReceipt(output, { ...ids, prepare }),
@@ -134,6 +151,7 @@ try {
     assert.ok(await chain.simulateError(payer.publicKey(), vault.id, 'settle2', altered), 'Different memo must fail');
     await chain.invoke('settle-combined-payment', payer, vault.id, 'settle2', settlement, {
       beforeBroadcast: settle => saveReceipt(output, { ...ids, prepare: prepared.record.hash, settle }),
+      resendIfStale: true,
     });
     assert.ok(await chain.simulateError(payer.publicKey(), vault.id, 'settle2', settlement), 'Consumed receipt must fail');
   }
@@ -167,7 +185,7 @@ try {
   assert.ok(final.state === "matched" && final.status === "spent" && final.change === null);
   manifest.change_recovery = "decrypted, matched, cashed out and excluded on rescan";
   manifest.status = 'complete';
-  manifest.prepared_checks = direct ? [] : ['prepare spends neither input', 'prepare appends no output', 'altered memo refused', 'consumed receipt replay refused'];
+  manifest.prepared_checks = direct ? [] : ['proof with another memo refused', 'prepare spends neither input', 'prepare appends no output', 'altered memo refused', 'consumed receipt replay refused'];
   manifest.checks = ['two real deposits', 'both inputs spent atomically', 'event tree equals contract root', 'recipient decrypted memo', 'replay refused', 'both outputs cashed out', '0.5% fees collected', 'vault empty'];
   await save();
   console.log(`Complete: ${output}`);
