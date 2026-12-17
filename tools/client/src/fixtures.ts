@@ -3,7 +3,8 @@
 //   cargo test --release -p gloam-vault --test vault write_setup -- --ignored
 //   node tools/client/src/fixtures.ts
 // Notes use fixed secrets so commitments and roots stay the same from run to run (the proofs'
-// bytes still change: proving is randomized).
+// bytes still change: proving is randomized). Each private send binds its payment message;
+// the scenario records the message (hex) with the step.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,12 +47,14 @@ for (const [name, n] of [["shield_a", a], ["shield_b", b]] as const) {
 }
 
 // A private send of note A proven against the root after A alone, which is no longer the
-// latest root once B is in: the vault keeps every root.
-await save("transfer", await prover.transfer({ root: t1.root(), input: a, path: t1.path(0), payment: pay, change }), {
+// latest root once B is in: the vault keeps its recent roots. Its message is 512 bytes of 7.
+const memo = new Uint8Array(512).fill(7);
+await save("transfer", await prover.transfer({ root: t1.root(), input: a, path: t1.path(0), payment: pay, change, memo }), {
   root: w(t1.root()),
   nullifier: w(a.nullifier),
   payment: w(pay.commitment),
   change: w(change.commitment),
+  memo: toHex(memo),
 });
 
 await save("unshield", await prover.unshield({ root: t3.root(), note: pay, path: t3.path(2), recipient: setup.recipient }), {
@@ -63,11 +66,12 @@ await save("unshield", await prover.unshield({ root: t3.root(), note: pay, path:
 // Note A spent a second time, by a private send to other notes and by a cash out.
 const pay2 = note(999n, 0x3001n);
 const change2 = note(1n, 0x3002n);
-await save("transfer_again", await prover.transfer({ root: t1.root(), input: a, path: t1.path(0), payment: pay2, change: change2 }), {
+await save("transfer_again", await prover.transfer({ root: t1.root(), input: a, path: t1.path(0), payment: pay2, change: change2, memo: new Uint8Array() }), {
   root: w(t1.root()),
   nullifier: w(a.nullifier),
   payment: w(pay2.commitment),
   change: w(change2.commitment),
+  memo: "",
 });
 await save("unshield_a", await prover.unshield({ root: t2.root(), note: a, path: t2.path(0), recipient: setup.recipient }), {
   root: w(t2.root()),
@@ -80,11 +84,12 @@ const fake = new NoteTree();
 [a.commitment, b.commitment, 0x4444n].forEach((c) => fake.insert(c));
 const pay3 = note(250n, 0x5001n);
 const change3 = note(250n, 0x5002n);
-await save("transfer_unknown_root", await prover.transfer({ root: fake.root(), input: b, path: fake.path(1), payment: pay3, change: change3 }), {
+await save("transfer_unknown_root", await prover.transfer({ root: fake.root(), input: b, path: fake.path(1), payment: pay3, change: change3, memo: new Uint8Array() }), {
   root: w(fake.root()),
   nullifier: w(b.nullifier),
   payment: w(pay3.commitment),
   change: w(change3.commitment),
+  memo: "",
 });
 
 const roots = { after_a: w(t1.root()), after_b: w(t2.root()), after_transfer: w(t3.root()) };

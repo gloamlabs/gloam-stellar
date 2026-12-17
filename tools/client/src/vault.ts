@@ -5,7 +5,7 @@ import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/st
 import { createHash } from "node:crypto";
 import { keccak256 } from "./keccak.ts";
 import type { Chain, Sent } from "./stellar.ts";
-import { fromWord, toWord } from "./field.ts";
+import { fromWord, memoInput, toWord } from "./field.ts";
 import type { NoteTree } from "./tree.ts";
 import { readHistory, type TreeEvent } from "./history.ts";
 import type { Proof } from "./prover.ts";
@@ -80,7 +80,7 @@ export class Vault {
   /** Deposit `proof`'s note: `from` sends the amount, and signs the transaction. */
   shield(step: string, from: Keypair, asset: string, amount: bigint, proof: Proof): Promise<Sent> {
     const [commitment] = proof.publicInputs;
-    return this.chain.invoke(step, from, this.id, "shield", [addr(from.publicKey()), addr(asset), i128(amount), word(commitment!), bytes(proof.proof)]);
+    return this.chain.invoke(step, from, this.id, "shield", [addr(from.publicKey()), addr(asset), i128(amount), word(commitment!), bytes(proof.proof)], { resendIfStale: true });
   }
 
   /**
@@ -100,9 +100,15 @@ export class Vault {
     return { hash, parts, tail: proof.subarray(headLen), sent };
   }
 
-  /** Private send: stage the proof, then spend. `memo` is an encrypted message for the payee. */
-  async transfer(step: string, sender: Keypair, proof: Proof, memo: Uint8Array = new Uint8Array(), tail = DEFAULT_TAIL): Promise<Sent> {
-    const [root, nullifier, payment, change] = proof.publicInputs as [bigint, bigint, bigint, bigint];
+  /**
+   * Private send: stage the proof, then spend. `memo` is the encrypted message for the payee,
+   * exactly the bytes the proof was made for (its fifth public input); the vault refuses any
+   * other. If another deposit or payment lands between simulating and including the spending
+   * call, only that call is simulated again and resent.
+   */
+  async transfer(step: string, sender: Keypair, proof: Proof, memo: Uint8Array, tail = DEFAULT_TAIL): Promise<Sent> {
+    const [root, nullifier, payment, change, memoWord] = proof.publicInputs as [bigint, bigint, bigint, bigint, bigint];
+    if (proof.publicInputs.length !== 5 || memoWord !== memoInput(memo)) throw new Error("The proof was made for another payment message.");
     const s = await this.stage(`stage-${step}`, sender, proof.proof, tail);
     return this.chain.invoke(step, sender, this.id, "transfer", [
       addr(sender.publicKey()),
@@ -114,7 +120,7 @@ export class Vault {
       word(payment),
       word(change),
       bytes(memo),
-    ]);
+    ], { resendIfStale: true });
   }
 
   /** Cash out: stage the proof, then spend the note to `to` (less the fee). */
@@ -131,7 +137,7 @@ export class Vault {
       addr(asset),
       addr(to),
       i128(amount),
-    ]);
+    ], { resendIfStale: true });
   }
 
   collectFees(step: string, signer: Keypair, asset: string): Promise<Sent> {
@@ -157,6 +163,7 @@ export class Vault {
     return fromWord(Uint8Array.from(native(await this.call(source, "root")) as Buffer));
   }
 
+  /** Whether a proof made against `root` is still accepted: the vault keeps its last 256 roots. */
   async isKnownRoot(source: string, root: bigint): Promise<boolean> {
     return native(await this.call(source, "is_known_root", [word(root)])) as boolean;
   }

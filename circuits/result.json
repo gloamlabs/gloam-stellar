@@ -1,0 +1,52 @@
+{
+  "purpose": "The Stellar vault's private send with the payment message bound into the proof (circuit 5)",
+  "monorepo_commit": "e42149ffcf8971f71a0be4a47eccd667e8a14910",
+  "stellar_base_commit": "e2651232b4707d5dd1c7254a22043a735d615ba7",
+  "tools": {
+    "circom": "2.1.9",
+    "circomlib": "2.0.5",
+    "rustc": "1.97.1"
+  },
+  "circuit_sha256": "9e1144934eab646ac84c9b5f2e1053fb46e962a1d27c7136fe59feebd294dea3",
+  "r1cs_keccak256": "2ed3ba4f716ea3fdc67c740a7b7138dd92042f4f95eab47879fe3833f5c64ade",
+  "check": "transfer_memo OK: blob 0xd28b3ef13851b4f02db4f911b9b381fd5a15bb0ada564659cd800886d9d16eac encodes the .r1cs 0x2ed3ba4f716ea3fdc67c740a7b7138dd92042f4f95eab47879fe3833f5c64ade exactly (6271 constraints + 2 padding rows)",
+  "blob_keccak256": "d28b3ef13851b4f02db4f911b9b381fd5a15bb0ada564659cd800886d9d16eac",
+  "blob_bytes": 100704,
+  "blob_part_keccak256": [
+    "c3b8fac64bd49ccb0a1cd58c7a3828ff4a9e6576ccccec1c008f873162a5080b",
+    "d0e24631dc298c6fd115b116331893e6e8e1ced39605d83617bf1567c5ee756b"
+  ],
+  "proof_bytes": 152128,
+  "params": {
+    "mu": 13,
+    "nu": 13,
+    "log_m": 5,
+    "log_k": 8,
+    "t": 85,
+    "log_n": 14,
+    "grind": 20,
+    "n_pub": 5
+  },
+  "artifacts_sha256": {
+    "pq/stellar_prover.wasm": "9596ae837f037a89a25594c6b71ffd68525d71143f18cdd6f7a3ea2e3c754e66",
+    "pq/transfer_memo.pqc": "408be08e9b4b8fac7b27fe1aa9c055b57bce4151ad1450d297809b27820aed39",
+    "transfer_memo.wasm": "6e366bf29f22789a3b4283bbb992b640edf9fb640254ef053f953ee7d8ba566a"
+  },
+  "witness_checks": [
+    "100 pays 60 with 40 change",
+    "the memo word is public input 5",
+    "empty message",
+    "8,192-byte message",
+    "exact payment, zero change",
+    "refused: value creation",
+    "refused: value destruction",
+    "refused: field-wrapped conservation",
+    "refused: zero input secret",
+    "refused: unknown root",
+    "refused: forged nullifier",
+    "refused: wrong path",
+    "refused: non-boolean path index",
+    "refused: payment for another asset",
+    "refused: zero payment secret"
+  ]
+}

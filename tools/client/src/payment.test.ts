@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Asset, Networks } from "@stellar/stellar-sdk";
-import { MAX_AMOUNT } from "./field.ts";
+import { MAX_AMOUNT, memoInput } from "./field.ts";
 import { makeNote, type Note } from "./note.ts";
 import { planPayment, twoInputWitness } from "./payment.ts";
 import { poseidon2, poseidon3 } from "./poseidon.ts";
@@ -23,7 +23,7 @@ test("ordinary payments prefer the smallest single note even over an exact pair"
   assert.equal(p.inputs[0].note.index, 3);
   assert.equal(p.change?.amount, 1n);
   assert.equal(p.changeOutput, p.change);
-  assert.throws(() => twoInputWitness(p), /single-input/);
+  assert.throws(() => twoInputWitness(p, new Uint8Array()), /single-input/);
   assert.deepEqual(w.notes.map(n => n.amount), [8n, 2n, 4n, 7n]);
 });
 
@@ -50,8 +50,11 @@ test("pair selection minimizes change, uses real leaf positions and preserves wi
   const p = planPayment({ ...w, amount: 10n, allowTwo: true, notes: [...w.notes].reverse() });
   assert.equal(p.kind, "pair");
   assert.deepEqual(p.inputs.map(i => i.note.index), [0, 2]);
-  const { input, publicInputs } = twoInputWitness(p);
-  assert.deepEqual(publicInputs, [w.tree.root(), w.notes[0]!.nullifier, w.notes[2]!.nullifier, p.payment.commitment, p.changeOutput.commitment]);
+  const memo = new TextEncoder().encode("sealed message");
+  const { input, publicInputs } = twoInputWitness(p, memo);
+  assert.deepEqual(publicInputs, [w.tree.root(), w.notes[0]!.nullifier, w.notes[2]!.nullifier, p.payment.commitment, p.changeOutput.commitment, memoInput(memo)]);
+  assert.equal(input.memo, memoInput(memo));
+  assert.notEqual(twoInputWitness(p, new Uint8Array()).input.memo, input.memo);
   for (const [i, {note}] of p.inputs.entries()) {
     const root = input.pathElements[i]!.reduce((n, sibling, h) =>
       input.pathIndices[i]![h] ? poseidon2(sibling, n) : poseidon2(n, sibling), note.commitment);

@@ -5,6 +5,14 @@ and change. It does not modify existing deployments or the default vault build.
 A separate prototype completed a real Stellar testnet run on 16 December 2026.
 It has had no external review and is not a production feature.
 
+Since 17 December the statement binds its payment message (circuit 6, below).
+The earlier testnet runs and the app vault listed here used the first statement,
+circuit 4, which did not; they are kept as records. The prepared XLM run of
+[17 December, 14:45 UTC](testnet/2026-12-17T14-45-41-002Z/summary.json) used
+circuit 6 and the hardened vault: prepare declared 368,148,869 instructions
+(8.0% headroom) and settlement 25,033,764. Before preparing, it checked on the
+network that the staged proof with another message is refused.
+
 ## Result
 
 The prepared path completed a canonical Circle testnet USDC run on 16 December:
@@ -29,29 +37,40 @@ deployment, cash-out and fee transactions.
   4 + 3 XLM into 6 + 1, 390,727,226 instructions, just 2.3% headroom.
 
 `prepare2` verifies the staged proof and writes a one-day temporary receipt.
-It spends neither input and appends no output. The receipt is scoped to this
-contract and caller, and hashes all five public inputs plus the exact memo hash.
+The receipt's lifetime is extended to the deadline it records, so it lasts the
+whole day on any network; before 17 December it lasted only the network minimum
+(720 ledgers, about an hour, on testnet). It spends neither input and appends no
+output. The receipt is scoped to this contract and caller, and hashes all five
+call inputs plus the exact memo hash. The proof itself binds the memo word, so a
+proof copied from the ledger cannot be prepared or settled with another message.
 `settle2` authorizes that statement, checks the receipt deadline, rechecks both
 nullifiers, root and output commitments, then removes the receipt and writes both
 spent flags and both outputs in one transaction. Failure rolls back everything,
 including receipt consumption. Another spend between preparation and settlement
 makes the entire settlement fail. Receipt expiry requires preparing again; it
-never locks money. The original `transfer2` path remains for comparison.
+never locks money. The original `transfer2` path remains for comparison on
+testnet, behind the `direct-transfer2` feature. `python3 vault.py --mainnet`
+builds without it: at the expensive carry boundary it uses 95.8% of the
+instruction limit on the test host, and more on the network.
 
 Local compiled-WASM stress fixtures vary insertion indices through 524,287 and
 use the maximum 8,192-byte memo. These deliberately vary the synthetic frontier's
-index, not a reconstructed deposit history. Preparation costs 340,416,053 host
-instructions; settlement ranges from 23,292,426 to 42,876,167. The direct path
-reaches 382,056,979 host instructions at the expensive carry boundary; live
+index, not a reconstructed deposit history. Preparation costs 341,795,702 host
+instructions; settlement ranges from 23,619,267 to 43,203,008. The direct path
+reaches 383,209,510 host instructions at the expensive carry boundary; live
 resource declarations are higher, so relying on the direct path is unsafe.
+(Circuit 4 measured 340,416,053, 23,292,426 to 42,876,167 and 382,056,979.)
 
-19 witness cases and the compiled verifier checks pass, including two randomized
-proofs, every public input, tampering and noncanonical values. Ten compiled vault
-tests cover direct and prepared settlement, replay, either input already spent,
-invalid proof/root, duplicate input, staged-proof hijacking, caller and complete
-statement authorization, all public-input/memo substitutions, receipt expiry,
-and rollback after forced tree failure. A failed prepare creates no receipt and
-restores the staged parts. A failed settle restores its receipt and both inputs.
+21 witness cases and the compiled verifier checks pass, including two randomized
+proofs, every public input, tampering and noncanonical values. Fifteen compiled
+vault tests (nine in the mainnet build) cover direct and prepared settlement,
+replay, either input already spent, invalid proof/root, a root no longer among
+the last 256, duplicate input, staged-proof hijacking, caller and complete
+statement authorization, all public-input/memo substitutions, a copied proof
+with another message, receipt lifetime and expiry, the mainnet build's missing
+`transfer2`, and rollback after forced tree failure. A failed prepare creates no
+receipt and restores the staged parts. A failed settle restores its receipt and
+both inputs.
 
 The proof parameters and circuit are unchanged from the original balanced
 experiment. Using the existing blocked field evaluator for BG saved less than
@@ -59,14 +78,18 @@ experiment. Using the existing blocked field evaluator for BG saved less than
 staged cost; it is not the selected configuration. The material headroom gain is
 separating verification from the atomic state transition.
 
-Public inputs are `[root, nullifier0, nullifier1, payment, change]`. Both input
+Public inputs are `[root, nullifier0, nullifier1, payment, change, memo]`, where
+`memo` is Keccak-256 of the exact message bytes with the top three bits cleared
+(the same word as the one-input transfer's). The vault takes the first five as
+call arguments and computes the sixth from the message. Both input
 notes must have a valid depth-20 membership path under that root. Their nullifiers
 must differ. Input amounts and the payment must be positive; change may be zero.
 Every amount fits 127 bits, and the two input amounts must equal payment plus
 change. Secrets must be nonzero, and the output commitments must differ.
 
-The experiment uses a separate circuit id, 4, and pins its generated blob in an
-isolated copy of the Soroban verifier. It doubles the witness and constraint
+The experiment uses a separate circuit id, 6, and pins its generated blob in an
+isolated copy of the Soroban verifier. Id 4 was the first statement, without the
+message; a new id keeps a verifier for it from passing the vault's check. It doubles the witness and constraint
 capacity to 16,384, keeps 256-column commitment rows, 85 queries and 20 grinding
 bits, and reports the existing prover's soundness calculation. That calculation
 is not an independent cryptographic review.
@@ -114,15 +137,18 @@ valid and invalid witnesses, checks that the blob encodes the R1CS exactly,
 creates two real randomized proofs, verifies them with the native prover, then
 measures the compiled verifier WASM under Soroban's metered test host. It checks
 binding of all five public inputs and rejects tampered proofs and noncanonical
-public inputs. Generated results are in `build/result.json`.
+public inputs. Generated results are in `build/result.json`; `result.json` keeps
+them with the vault measurements, and the circuit 4 figures under
+`previous_statement`.
 
 The nested component grouping change only affects the row/column layout. Use
 `--raw-layout` as the third argument to measure the upstream layout unchanged.
 The exact blob-versus-R1CS check is mandatory for either layout.
 
 `vault.py` copies the default vault into the ignored experiment workspace, adds
-the separately pinned verifier and `transfer2`, `prepare2`, `settle2` entry points, and keeps the existing
-one-input path. Its host tests explicitly seed a synthetic starting tree; the
+the separately pinned verifier and `prepare2`, `settle2` entry points (and
+`transfer2` unless `--mainnet`), and keeps the existing one-input path, which
+uses the memo-bound transfer (circuit 5, `fixtures/transfer_memo.pqc`). Its host tests explicitly seed a synthetic starting tree; the
 network CLI instead makes real token deposits. Neither script edits the default
 contract source. The CLI scans the new `Combined` event and encrypted memos,
 checks the resulting roots and balances, and removes its temporary witness files.
@@ -194,8 +220,15 @@ stellar contract extend --network testnet --source-account "$TEST_SIGNER" --id "
 Use the instance or code options for those rows. See the [Stellar restoration guide](https://developers.stellar.org/docs/tools/cli/cookbook/restore-contract-storage)
 if archived. A simulation alone does not extend lifetime.
 
-After the standard build, `python3 browser.py` builds the four-circuit WASM
-and prints SHA-256 pins for the browser and phone. The testnet apps use
+After the standard build and `circuits/build.py`, `python3 browser.py` builds
+one prover WASM for shield, unshield, the memo-bound transfer (5) and this
+statement (6), and prints SHA-256 pins for the browser and phone. It writes new
+file names (`pq/stellar-memo-prover.wasm`, `pq/transfer_memo.pqc`,
+`transfer_memo.wasm`, `pq/transfer2_memo.pqc`, `transfer2_memo.wasm`) because
+browsers cache the old ones. The app vault in `app-testnet.json` uses the first
+statement and per-root entries; moving the apps means a new vault, new transfer
+and combine verifiers, these pins, and updating the renewal inventory, which
+lists that vault's `Root` entries (a new vault keeps its roots in the tree entry). The testnet apps use
 `prepare2` followed by `settle2`. The standard SDK remains separate.
 The updated compiled vault passed 12 focused tests. The app round trips
 settled [XLM](https://stellar.expert/explorer/testnet/tx/a6ed30c1bf098df78516e64eee27394c4f7249acbf0389c571f0b95cee076906)

@@ -1,5 +1,8 @@
 //! A synthetic pre-existing two-leaf tree, with real compiled vault/verifier WASM.
 //! This measures and tests settlement, not token deposits or network transactions.
+//! The fixture proof binds its payment message (8,192 bytes of 7, the largest the
+//! vault takes), so every settlement here posts that message. Tests of the direct
+//! `transfer2` only build with the `direct-transfer2` feature (the testnet build).
 extern crate std;
 use self::std::{format, println};
 use super::*;
@@ -35,10 +38,10 @@ impl World {
         env.cost_estimate().disable_resource_limits();
         env.mock_all_auths();
         let verifiers = vault::Verifiers {
-            shield: deploy(&env, 1, "shield"), transfer: deploy(&env, 2, "transfer"),
+            shield: deploy(&env, 1, "shield"), transfer: deploy(&env, 5, "transfer_memo"),
             unshield: deploy(&env, 3, "unshield"),
         };
-        let combine = deploy(&env, 4, "transfer2");
+        let combine = deploy(&env, 6, "transfer2");
         let owner = Address::generate(&env);
         let treasury = Address::generate(&env);
         let sender = Address::generate(&env);
@@ -54,6 +57,22 @@ impl World {
         Self { env, id, sender, proof: fixture("transfer2.proof"), pubs, state }
     }
     fn client(&self) -> vault::Client<'_> { vault::Client::new(&self.env, &self.id) }
+    /// The message the fixture proof was made for (its word is public input 6).
+    fn memo(&self) -> Bytes { Bytes::from_slice(&self.env, &[7u8; MAX_MEMO as usize]) }
+    /// Make the fixture's root unknown: 256 other roots land after it.
+    fn forget_root(&self) -> tree::Tree {
+        self.env.as_contract(&self.id, || {
+            let original = load_tree(&self.env);
+            let mut t = original.clone();
+            for i in 0..tree::RECENT_ROOTS {
+                t.root = U256::from_u32(&self.env, 1 + i);
+                t.remember_root();
+            }
+            t.root = original.root.clone();
+            save_tree(&self.env, &t);
+            original
+        })
+    }
     fn staged(&self) -> (BytesN<32>, u32, Bytes) {
         let hash = BytesN::from_array(&self.env, &Keccak256::digest(&self.proof).into());
         let split = self.proof.len() - 120_000;
@@ -64,8 +83,9 @@ impl World {
         }
         (hash, parts, Bytes::from_slice(&self.env, &self.proof[split..]))
     }
+    #[cfg(feature = "direct-transfer2")]
     fn send(&self, hash: &BytesN<32>, parts: u32, tail: &Bytes) -> Result<u32, u32> {
-        match self.client().try_transfer2(&self.sender, hash, &parts, tail, &self.pubs[0], &self.pubs[1], &self.pubs[2], &self.pubs[3], &self.pubs[4], &Bytes::from_slice(&self.env, b"encrypted memo fixture")) {
+        match self.client().try_transfer2(&self.sender, hash, &parts, tail, &self.pubs[0], &self.pubs[1], &self.pubs[2], &self.pubs[3], &self.pubs[4], &self.memo()) {
             Ok(Ok(value)) => Ok(value),
             Err(Ok(error)) => Err(error.get_code()),
             other => panic!("Unexpected call result: {:?}", other),
@@ -78,6 +98,7 @@ impl World {
         assert_eq!(self.client().next_index(), 2);
     }
 }
+#[cfg(feature = "direct-transfer2")]
 #[test]
 fn combines_both_inputs_and_rejects_replay() {
     let w = World::new();
@@ -97,6 +118,7 @@ fn combines_both_inputs_and_rejects_replay() {
     assert_eq!(w.send(&hash, parts, &tail), Err(Error::DuplicateCommitment as u32));
     assert_eq!(w.client().next_index(), 4);
 }
+#[cfg(feature = "direct-transfer2")]
 #[test]
 fn either_spent_input_refuses_the_entire_payment() {
     for input in [1, 2] {
@@ -109,6 +131,7 @@ fn either_spent_input_refuses_the_entire_payment() {
         assert_eq!(w.client().next_index(), 2);
     }
 }
+#[cfg(feature = "direct-transfer2")]
 #[test]
 fn invalid_proof_and_unknown_root_leave_both_notes() {
     let mut w = World::new();
@@ -123,7 +146,15 @@ fn invalid_proof_and_unknown_root_leave_both_notes() {
     assert_eq!(w.send(&hash, parts, &tail), Err(Error::UnknownRoot as u32));
     w.pubs[0] = root;
     w.untouched();
+    // a real root that 256 later roots pushed out
+    let w = World::new();
+    let original = w.forget_root();
+    let (hash, parts, tail) = w.staged();
+    assert_eq!(w.send(&hash, parts, &tail), Err(Error::UnknownRoot as u32));
+    w.env.as_contract(&w.id, || save_tree(&w.env, &original));
+    assert_eq!(w.send(&hash, parts, &tail), Ok(2));
 }
+#[cfg(feature = "direct-transfer2")]
 #[test]
 fn failure_after_spent_writes_rolls_back_notes_and_staged_proof() {
     let w = World::new();
@@ -143,6 +174,7 @@ fn failure_after_spent_writes_rolls_back_notes_and_staged_proof() {
     // No re-staging: rollback must have restored the proof parts too.
     assert_eq!(w.send(&hash, parts, &tail), Ok(2));
 }
+#[cfg(feature = "direct-transfer2")]
 #[test]
 fn duplicate_input_and_staged_proof_hijack_are_refused() {
     let mut w = World::new();
@@ -158,7 +190,7 @@ fn duplicate_input_and_staged_proof_hijack_are_refused() {
     w.sender = sender;
     // Authorization includes BOTH nullifiers and the memo hash.
     let wrong_second = BytesN::from_array(&w.env, &[0; 32]);
-    let memo_hash = BytesN::from_array(&w.env, &Keccak256::digest(b"encrypted memo fixture").into());
+    let memo_hash = BytesN::from_array(&w.env, &Keccak256::digest(&[7u8; MAX_MEMO as usize]).into());
     let invoke = MockAuthInvoke {
         contract: &w.id, fn_name: "transfer2", sub_invokes: &[],
         args: (hash.clone(), parts, w.pubs[0].clone(), w.pubs[1].clone(), wrong_second,
@@ -166,13 +198,13 @@ fn duplicate_input_and_staged_proof_hijack_are_refused() {
     };
     let signed = MockAuth { address: &w.sender, invoke: &invoke };
     assert!(w.client().mock_auths(&[signed]).try_transfer2(&w.sender, &hash, &parts, &tail,
-        &w.pubs[0], &w.pubs[1], &w.pubs[2], &w.pubs[3], &w.pubs[4],
-        &Bytes::from_slice(&w.env, b"encrypted memo fixture")).is_err());
+        &w.pubs[0], &w.pubs[1], &w.pubs[2], &w.pubs[3], &w.pubs[4], &w.memo()).is_err());
     w.env.mock_all_auths();
     w.untouched();
     assert!(w.client().is_staged(&w.sender, &hash, &0));
 }
 
+#[cfg(feature = "direct-transfer2")]
 #[test]
 fn measures_carry_boundaries_with_maximum_memo() {
     let mut records = std::vec::Vec::new();
@@ -188,7 +220,7 @@ fn measures_carry_boundaries_with_maximum_memo() {
             save_tree(&w.env, &t);
         });
         let (hash, parts, tail) = w.staged();
-        let memo = Bytes::from_slice(&w.env, &std::vec![7u8; MAX_MEMO as usize]);
+        let memo = w.memo();
         assert!(matches!(w.client().try_transfer2(&w.sender, &hash, &parts, &tail,
             &w.pubs[0], &w.pubs[1], &w.pubs[2], &w.pubs[3], &w.pubs[4], &memo), Ok(Ok(i)) if i == next));
         let r = w.env.cost_estimate().resources();
@@ -219,7 +251,7 @@ impl World {
 #[test]
 fn prepared_receipt_binds_every_input_memo_and_caller() {
     let mut w = World::new();
-    let memo = Bytes::from_slice(&w.env, b"encrypted memo");
+    let memo = w.memo();
     assert_eq!(w.settle(&memo), Err(Error::PreparedMissing as u32));
     w.prepare(&memo);
     w.untouched(); // Verification reserves no funds and spends nothing.
@@ -250,7 +282,7 @@ fn prepared_receipt_rechecks_spent_root_and_expiry_and_rolls_back() {
     use soroban_sdk::testutils::Ledger;
     for input in [1, 2] {
         let w = World::new();
-        let memo = Bytes::new(&w.env);
+        let memo = w.memo();
         w.prepare(&memo);
         w.env.as_contract(&w.id, || set_flag(&w.env, &Key::Spent(w.pubs[input].clone())));
         assert_eq!(w.settle(&memo), Err(Error::AlreadySpent as u32));
@@ -258,15 +290,13 @@ fn prepared_receipt_rechecks_spent_root_and_expiry_and_rolls_back() {
         assert_eq!(w.client().next_index(), 2);
     }
     let w = World::new();
-    let memo = Bytes::new(&w.env);
+    let memo = w.memo();
     w.prepare(&memo);
-    w.env.as_contract(&w.id, || w.env.storage().persistent().remove(&Key::Root(w.pubs[0].clone())));
+    let original = w.forget_root();
     assert_eq!(w.settle(&memo), Err(Error::UnknownRoot as u32));
-    let original = w.env.as_contract(&w.id, || {
-        set_flag(&w.env, &Key::Root(w.pubs[0].clone()));
-        let t = load_tree(&w.env);
-        let mut full = t.clone(); full.next = 1 << 20;
-        save_tree(&w.env, &full); t
+    w.env.as_contract(&w.id, || {
+        let mut full = original.clone(); full.next = 1 << 20;
+        save_tree(&w.env, &full);
     });
     assert_eq!(w.settle(&memo), Err(Error::TreeFull as u32));
     assert!(!w.client().is_spent(&w.pubs[1]));
@@ -274,7 +304,7 @@ fn prepared_receipt_rechecks_spent_root_and_expiry_and_rolls_back() {
     w.env.as_contract(&w.id, || save_tree(&w.env, &original));
     assert_eq!(w.settle(&memo), Ok(2)); // Receipt removal rolled back too.
     let w = World::new();
-    let memo = Bytes::new(&w.env);
+    let memo = w.memo();
     w.prepare(&memo);
     // Keep the physical temporary entry in this host fixture while expiring its
     // explicit deadline, exercising the contract guard independently of eviction.
@@ -289,7 +319,7 @@ fn prepared_path_has_headroom_at_carry_boundaries() {
     let mut records = std::vec::Vec::new();
     for next in [2u32, 3, 7, 31, 1023, 32767, 524287] {
         let w = World::new();
-        let memo = Bytes::from_slice(&w.env, &std::vec![7u8; MAX_MEMO as usize]);
+        let memo = w.memo();
         w.prepare(&memo);
         let prepare = w.env.cost_estimate().resources();
         w.env.as_contract(&w.id, || {
@@ -311,7 +341,7 @@ fn prepared_path_has_headroom_at_carry_boundaries() {
 #[test]
 fn prepare_refuses_bad_proofs_and_staged_proof_hijacking() {
     let mut w = World::new();
-    let memo = Bytes::new(&w.env);
+    let memo = w.memo();
     let (hash, parts, tail) = w.staged();
     let sender = w.sender.clone();
     w.sender = Address::generate(&w.env);
@@ -338,7 +368,7 @@ fn prepare_refuses_bad_proofs_and_staged_proof_hijacking() {
 #[test]
 fn history_only_records_successful_settlement() {
     let w = World::new();
-    let memo = Bytes::from_slice(&w.env, b"private ciphertext");
+    let memo = w.memo();
     w.prepare(&memo);
     assert_eq!(w.client().history(&BytesN::from_array(&w.env, &[0u8; 32])).0, 0);
     assert!(w.settle(&Bytes::new(&w.env)).is_err());
@@ -380,4 +410,139 @@ fn history_pages_keep_their_cursor_after_a_new_write() {
         vault::Record::Withdrawal(_, _, _, _, amount, _) => assert_eq!(amount, 2),
         _ => panic!("unexpected record"),
     }
+}
+
+// ───────────────────────────────────────────────────────────── regressions from the 17 Dec review
+
+/// Stage the fixture proof's bytes (public once anyone sends them) under another address.
+fn copy_proof(w: &World, who: &Address) -> (BytesN<32>, u32, Bytes) {
+    let hash = BytesN::from_array(&w.env, &Keccak256::digest(&w.proof).into());
+    let split = w.proof.len() - 120_000;
+    let mut parts = 0;
+    for chunk in w.proof[..split].chunks(64_000) {
+        w.client().stage(who, &hash, &parts, &Bytes::from_slice(&w.env, chunk));
+        parts += 1;
+    }
+    (hash, parts, Bytes::from_slice(&w.env, &w.proof[split..]))
+}
+
+fn try_prepare(w: &World, who: &Address, staged: &(BytesN<32>, u32, Bytes), memo: &Bytes) -> Result<(), u32> {
+    let p = &w.pubs;
+    match w.client().try_prepare2(who, &staged.0, &staged.1, &staged.2, &p[0], &p[1], &p[2], &p[3], &p[4], memo) {
+        Ok(Ok(())) => Ok(()),
+        Err(Ok(error)) => Err(error.get_code()),
+        other => panic!("Unexpected prepare result: {:?}", other),
+    }
+}
+
+fn recorded_memo(w: &World) -> Bytes {
+    let (_, _, page, _) = w.client().history(&BytesN::from_array(&w.env, &[0u8; 32]));
+    match page.get(0).unwrap() {
+        vault::Record::Payment(_, _, _, payment, _, _, ciphertext) => {
+            assert_eq!(payment, w.pubs[3]);
+            ciphertext
+        }
+        _ => panic!("wrong entry"),
+    }
+}
+
+/// F1 (High) on the prepared path. Before the fix, anyone could stage the bytes of a proof
+/// already sent, prepare and settle it under their own address with a message of their choice,
+/// and the payer's own receipt then failed with DuplicateCommitment. The proof now binds the
+/// message's word: another message is refused as an invalid proof, and a copy with the right
+/// message only lands the payment the payer asked for.
+#[test]
+fn a_copied_proof_cannot_settle_with_another_memo() {
+    let w = World::new();
+    let memo = w.memo();
+    w.prepare(&memo); // the honest receipt exists and is unexpired
+    let attacker = Address::generate(&w.env);
+    let staged = copy_proof(&w, &attacker);
+    for junk in [&b"not for the payee"[..], &b""[..], &[7u8; MAX_MEMO as usize - 1][..]] {
+        assert_eq!(try_prepare(&w, &attacker, &staged, &Bytes::from_slice(&w.env, junk)), Err(Error::InvalidProof as u32));
+    }
+    let p = &w.pubs;
+    assert!(w.client().try_settle2(&attacker, &p[0], &p[1], &p[2], &p[3], &p[4], &Bytes::from_slice(&w.env, b"not for the payee")).is_err());
+    w.untouched();
+    assert!(w.client().is_staged(&attacker, &staged.0, &0), "a refused prepare keeps the staged parts");
+    // the payer's receipt still settles, with the payer's message
+    assert_eq!(w.settle(&memo), Ok(2));
+    assert_eq!(recorded_memo(&w), memo);
+
+    // A copy finished with the right message is the payer's own payment.
+    let w = World::new();
+    let attacker = Address::generate(&w.env);
+    let staged = copy_proof(&w, &attacker);
+    assert_eq!(try_prepare(&w, &attacker, &staged, &w.memo()), Ok(()));
+    let p = &w.pubs;
+    assert_eq!(w.client().settle2(&attacker, &p[0], &p[1], &p[2], &p[3], &p[4], &w.memo()), 2);
+    assert_eq!(recorded_memo(&w), w.memo());
+}
+
+/// F1 on the direct path (testnet build only).
+#[cfg(feature = "direct-transfer2")]
+#[test]
+fn a_copied_direct_send_cannot_carry_another_memo() {
+    let w = World::new();
+    let attacker = Address::generate(&w.env);
+    let (hash, parts, tail) = copy_proof(&w, &attacker);
+    let p = &w.pubs;
+    let r = w.client().try_transfer2(&attacker, &hash, &parts, &tail, &p[0], &p[1], &p[2], &p[3], &p[4],
+        &Bytes::from_slice(&w.env, b"not for the payee"));
+    assert!(matches!(r, Err(Ok(e)) if e.get_code() == Error::InvalidProof as u32), "{r:?}");
+    w.untouched();
+    let (hash, parts, tail) = w.staged();
+    assert_eq!(w.send(&hash, parts, &tail), Ok(2));
+    assert_eq!(recorded_memo(&w), w.memo());
+}
+
+/// F3 (Low). The receipt's lifetime matches the deadline it records. Before the fix,
+/// `extend_ttl(&key, 0, DAY)` never extended, so on testnet (minimum temporary lifetime 720
+/// ledgers) a receipt was gone after about an hour while the contract and the client's
+/// receipt checker counted on 17,280 ledgers.
+#[test]
+fn a_prepared_receipt_lasts_the_day_it_records() {
+    use soroban_sdk::testutils::storage::Temporary as _;
+    use soroban_sdk::testutils::Ledger;
+    for (min_ttl, wait) in [(720u32, 721u32), (720, DAY), (DAY, DAY)] {
+        let w = World::new();
+        w.env.ledger().with_mut(|l| {
+            l.min_temp_entry_ttl = min_ttl; // testnet's current setting, then mainnet's
+            l.sequence_number = 1_000;
+        });
+        let memo = w.memo();
+        w.prepare(&memo);
+        let statement = combine_statement(&w.env, &w.pubs[0], &w.pubs[1], &w.pubs[2], &w.pubs[3], &w.pubs[4], &memo);
+        let key = Key::Prepared2(w.sender.clone(), statement);
+        let (ttl, expires) = w.env.as_contract(&w.id, || {
+            (w.env.storage().temporary().get_ttl(&key), w.env.storage().temporary().get::<Key, u32>(&key).unwrap())
+        });
+        assert_eq!(expires, 1_000 + DAY);
+        assert!(1_000 + ttl >= expires, "the receipt must live through its deadline: ttl {ttl}");
+        w.env.ledger().with_mut(|l| l.sequence_number = 1_000 + wait);
+        assert_eq!(w.settle(&memo), Ok(2), "minimum {min_ttl}, settled {wait} ledgers later");
+    }
+    // past the deadline it is gone, whatever the entry's lifetime
+    let w = World::new();
+    w.env.ledger().with_mut(|l| { l.min_temp_entry_ttl = 720; l.sequence_number = 1_000; });
+    w.prepare(&w.memo());
+    w.env.ledger().with_mut(|l| l.sequence_number = 1_000 + DAY + 1);
+    assert_eq!(w.settle(&w.memo()), Err(Error::PreparedMissing as u32));
+    w.untouched();
+}
+
+/// The mainnet build (`vault.py --mainnet`) exports no direct transfer2.
+#[cfg(not(feature = "direct-transfer2"))]
+#[test]
+fn the_mainnet_build_has_no_direct_transfer2() {
+    let w = World::new();
+    let (hash, parts, tail) = w.staged();
+    let p = &w.pubs;
+    let args: soroban_sdk::Vec<soroban_sdk::Val> = (w.sender.clone(), hash, parts, tail, p[0].clone(), p[1].clone(),
+        p[2].clone(), p[3].clone(), p[4].clone(), w.memo()).into_val(&w.env);
+    let r = w.env.try_invoke_contract::<u32, soroban_sdk::Error>(&w.id, &soroban_sdk::Symbol::new(&w.env, "transfer2"), args);
+    assert!(r.is_err());
+    w.untouched();
+    w.prepare(&w.memo());
+    assert_eq!(w.settle(&w.memo()), Ok(2));
 }

@@ -25,7 +25,12 @@ struct Case {
     name: &'static str,
 }
 
-const CASES: [Case; 3] = [Case { id: 1, name: "shield" }, Case { id: 2, name: "transfer" }, Case { id: 3, name: "unshield" }];
+const CASES: [Case; 4] = [
+    Case { id: 1, name: "shield" },
+    Case { id: 2, name: "transfer" },
+    Case { id: 3, name: "unshield" },
+    Case { id: 5, name: "transfer_memo" },
+];
 
 const BLOB_PART: usize = 60_000;
 
@@ -206,6 +211,7 @@ fn tampered_proofs_and_inputs_are_refused() {
         assert!(!client.verify(&Bytes::new(&env), &p));
         // another circuit's valid proof
         let other = &CASES[(c.id as usize) % 3];
+        assert_ne!(other.id, c.id);
         assert!(!client.verify(&Bytes::from_slice(&env, &fixture(other.name, "proof")), &pubs(&env, other)));
     }
 }

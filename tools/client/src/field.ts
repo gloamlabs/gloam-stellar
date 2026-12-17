@@ -1,6 +1,7 @@
 // Public inputs and note values: elements of the BN254 scalar field, as 32-byte big-endian
 // words on chain.
 import { Address, hash } from "@stellar/stellar-sdk";
+import { keccak256 } from "./keccak.ts";
 
 /** r, the BN254 scalar field order. Every public input and note value is below it. */
 export const FIELD_ORDER = 21888242871839275222246405745257275088548364400416034343698204186575808495617n;
@@ -43,6 +44,18 @@ export function toHex(b: Uint8Array): string {
  */
 export function addressInput(address: string): bigint {
   const h = Uint8Array.from(hash(Address.fromString(address).toScVal().toXDR()));
+  h[0] &= 0x1f;
+  return fromWord(h);
+}
+
+/**
+ * The public input a payment message stands for in a private send: Keccak-256 of its exact
+ * bytes with the top three bits cleared. The vault computes the same value from the message it
+ * posts (`memo_word` in contracts/gloam-vault/src/field.rs), so a proof only lands with the
+ * message it was made for. Seal the message before proving.
+ */
+export function memoInput(memo: Uint8Array): bigint {
+  const h = Uint8Array.from(keccak256(memo));
   h[0] &= 0x1f;
   return fromWord(h);
 }

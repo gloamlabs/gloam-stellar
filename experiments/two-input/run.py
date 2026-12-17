@@ -27,6 +27,12 @@ MAX_PROOF = 500_000 if WIDE_MATRIX else 300_000
 MAX_PARTS = 8 if WIDE_MATRIX else 4
 sys.path.insert(0, str(ROOT / "tools"))
 from keccak import keccak256
+from pq_kinds import TRANSFER_MEMO, add_kind
+
+# Circuit 6: the memo-bound two-input statement. Id 4 was its first version, deployed on
+# testnet without the memo input; a new id keeps an old verifier from passing the vault's check.
+CIRCUIT_ID = 6
+N_PUB = 6
 
 
 def run(*args, cwd=HERE):
@@ -63,15 +69,10 @@ copy_sources(MONO / "packages/pq-prover/src", prover / "src")
 shutil.copy2(MONO / "packages/pq-prover/artifacts/digests.txt", prover / "artifacts/digests.txt")
 with (prover / "Cargo.toml").open("a") as f:
     f.write('\n[workspace]\n\n[[bin]]\nname = "experiment-security"\npath = "src/bin/experiment_security.rs"\n')
-patch(prover / "src/circuit.rs", [
-    ("    Unshield,\n", "    Unshield,\n    Transfer2,\n"),
-    ("            CircuitKind::Unshield => 3,", "            CircuitKind::Unshield => 3,\n            CircuitKind::Transfer2 => 4,"),
-    ("            3 => Some(CircuitKind::Unshield),", "            3 => Some(CircuitKind::Unshield),\n            4 => Some(CircuitKind::Transfer2),"),
-    ('            CircuitKind::Unshield => "unshield",', '            CircuitKind::Unshield => "unshield",\n            CircuitKind::Transfer2 => "transfer2",'),
-    ('            "unshield" => Some(CircuitKind::Unshield),', '            "unshield" => Some(CircuitKind::Unshield),\n            "transfer2" => Some(CircuitKind::Transfer2),'),
-    ("            CircuitKind::Unshield => 5,", "            CircuitKind::Unshield => 5,\n            CircuitKind::Transfer2 => 5,"),
-    ("            CircuitKind::Transfer | CircuitKind::Unshield => {", f"            CircuitKind::Transfer2 => Params {{ {RUST_PARAMS} }},\n            CircuitKind::Transfer | CircuitKind::Unshield => {{"),
-])
+# The memo-bound one-input transfer (circuits/build.py) too, so browser.py builds one prover
+# for every circuit the Stellar apps use.
+add_kind(prover, *TRANSFER_MEMO)
+add_kind(prover, "Transfer2", CIRCUIT_ID, "transfer2", N_PUB, RUST_PARAMS)
 # The upstream grouping stops at trees[0], swallowing its 20 repeated hashers.
 # Prefer the inner component at the same supported depth. This changes only the
 # row/column permutation; the blob-vs-R1CS check below must still pass exactly.
@@ -96,7 +97,7 @@ fixtures = BUILD / "fixtures"
 run(cli, "fixtures", "transfer2", circuit / "transfer2.pqc", circuit / "transfer2.wtns", fixtures)
 run(cli, "bench", "transfer2", circuit / "transfer2.pqc", circuit / "transfer2.wtns", "3")
 
-# Build a separate copy of the Soroban verifier with a fourth, pinned circuit.
+# Build a separate copy of the Soroban verifier with the two-input circuit pinned as well.
 # No new circuit or increased proof limit is enabled in the ordinary build.
 soroban = BUILD / "soroban"
 soroban.mkdir(exist_ok=True)
@@ -113,9 +114,9 @@ digest = keccak256(blob).hex()
 part_digests = [keccak256(blob[i:i+60000]).hex() for i in range(0, len(blob), 60000)]
 patch(soroban / "crates/gloam-pq-verify/src/verify.rs", [
     ("    Unshield,\n", "    Unshield,\n    Transfer2,\n"),
-    ("            Circuit::Unshield => 3,", "            Circuit::Unshield => 3,\n            Circuit::Transfer2 => 4,"),
-    ("            3 => Some(Circuit::Unshield),", "            3 => Some(Circuit::Unshield),\n            4 => Some(Circuit::Transfer2),"),
-    ("            Circuit::Unshield => Params {", f"            Circuit::Transfer2 => Params {{ {RUST_PARAMS}, n_pub: 5 }},\n            Circuit::Unshield => Params {{"),
+    ("            Circuit::Unshield => 3,", f"            Circuit::Unshield => 3,\n            Circuit::Transfer2 => {CIRCUIT_ID},"),
+    ("            3 => Some(Circuit::Unshield),", f"            3 => Some(Circuit::Unshield),\n            {CIRCUIT_ID} => Some(Circuit::Transfer2),"),
+    ("            Circuit::Unshield => Params {", f"            Circuit::Transfer2 => Params {{ {RUST_PARAMS}, n_pub: {N_PUB} }},\n            Circuit::Unshield => Params {{"),
     ("            Circuit::Unshield => hex32(", f'            Circuit::Transfer2 => hex32(b"{digest}"),\n            Circuit::Unshield => hex32('),
     ("            Circuit::Unshield => 103_168,", f"            Circuit::Unshield => 103_168,\n            Circuit::Transfer2 => {len(blob)},"),
     ("    let mut beta = [Fr::ONE; 40];", "    let mut beta = vec![Fr::ONE; rows_n];"),
@@ -147,6 +148,7 @@ run("cargo", "test", "--release", "-p", "gloam-pq-verifier", "--test", "meter", 
 
 manifest = {
     "purpose": "Separate testnet prototype; no default vault or production integration",
+    "circuit_id": CIRCUIT_ID,
     "variant": "wide-matrix" if WIDE_MATRIX else "balanced",
     "blocked_bg_evaluation": "--horner" not in sys.argv[3:],
     "max_proof_bytes": MAX_PROOF,
@@ -158,7 +160,7 @@ manifest = {
     "blob_keccak256": digest,
     "blob_bytes": len(blob),
     "proof_bytes": (fixtures / "transfer2.proof").stat().st_size,
-    "params": {**PARAMS, "n_pub": 5},
+    "params": {**PARAMS, "n_pub": N_PUB},
     "measurement": json.loads((soroban / "meter.json").read_text()),
     "witness_checks": json.loads((circuit / "witness-checks.json").read_text())["checks"],
 }

@@ -1,8 +1,12 @@
 pragma circom 2.1.6;
 
-// Experimental two-input transfer. No deployed vault accepts this statement.
+// Experimental two-input transfer (circuit id 6). Testnet only.
 // Both notes belong to one asset and one root. Every amount fits Stellar i128;
 // the sum of two inputs is < 2^128, so conservation cannot wrap the field.
+// `memo` is the payment message's word (Keccak-256 of its bytes, top three bits
+// cleared), which the vault computes from the message it posts: a copied proof
+// only settles with the message it was made for. The first version of this
+// statement (id 4, deployed on testnet on 16 December) had no memo input.
 include "circomlib/circuits/poseidon.circom";
 include "circomlib/circuits/comparators.circom";
 include "merkle_poseidon.circom";
@@ -12,6 +16,7 @@ template Transfer2(levels) {
     signal input nullifiers[2];
     signal input newCommitment0;
     signal input newCommitment1;
+    signal input memo;
 
     signal input secretIn[2];
     signal input amountIn[2];
@@ -89,6 +94,10 @@ template Transfer2(levels) {
     sameOutput.in[0] <== newCommitment0;
     sameOutput.in[1] <== newCommitment1;
     sameOutput.out === 0;
+
+    // Keep the message word in a constraint (the witness does not otherwise use it).
+    signal memoSquare;
+    memoSquare <== memo * memo;
 }
 
-component main {public [root, nullifiers, newCommitment0, newCommitment1]} = Transfer2(20);
+component main {public [root, nullifiers, newCommitment0, newCommitment1, memo]} = Transfer2(20);

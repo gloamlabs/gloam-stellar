@@ -1,16 +1,17 @@
 {
   "purpose": "Separate testnet prototype; no default vault or production integration",
+  "circuit_id": 6,
   "variant": "balanced",
   "blocked_bg_evaluation": true,
   "max_proof_bytes": 300000,
   "max_staged_parts": 4,
   "nested_component_grouping": true,
-  "monorepo_commit": "721a480d2e0d6cef02e543e8279b9646a7d5f6ad",
-  "stellar_base_commit": "15826ce3aab630beb2736efd893960b71176d2e8",
-  "circuit_sha256": "f7ce63dff7ef2574b947706287e577abef4190fe3ee3b76faff35c08b0fcd3bb",
-  "blob_keccak256": "18cba911541d8c9ba05586bd613bcb25ef8492d20e8c97b7a13a261f17db70be",
-  "blob_bytes": 118848,
-  "proof_bytes": 239424,
+  "monorepo_commit": "e42149ffcf8971f71a0be4a47eccd667e8a14910",
+  "stellar_base_commit": "e2651232b4707d5dd1c7254a22043a735d615ba7",
+  "circuit_sha256": "4bc6661083709da88014082a91aa23fd6b30b91b19f2b72dc15095a50ac032e5",
+  "blob_keccak256": "b88ffaa3917702a7c3fe33c7cbcf6ebcec04f0cc77520f068042c9388908ae1d",
+  "blob_bytes": 118880,
+  "proof_bytes": 240000,
   "params": {
     "mu": 14,
     "nu": 14,
@@ -19,12 +20,12 @@
     "t": 85,
     "log_n": 14,
     "grind": 20,
-    "n_pub": 5
+    "n_pub": 6
   },
   "measurement": {
-    "direct_instructions": 327807972,
-    "staged_instructions": 339162140,
-    "staged_memory_bytes": 3800802,
+    "direct_instructions": 328607651,
+    "staged_instructions": 339988995,
+    "staged_memory_bytes": 3810983,
     "staging_transactions": 2,
     "cpu_limit": 400000000,
     "staged_cpu_fits": true
@@ -33,6 +34,8 @@
     "40 + 30 pays 60 with 10 change",
     "exact payment with zero change",
     "i128 maximum amount",
+    "the memo word is public input 6",
+    "empty and short messages",
     "refused: duplicate note",
     "refused: mixed assets",
     "refused: value creation",
@@ -74,53 +77,53 @@
     "contract_data_entry_size_bytes": 65536
   },
   "vault_measurement": {
-    "instructions": 362093907,
-    "memory_bytes": 5093547,
+    "instructions": 363625769,
+    "memory_bytes": 5121233,
     "cpu_limit": 400000000,
     "cpu_fits": true,
     "fixture": "synthetic two-leaf starting tree; real compiled vault and verifier"
   },
   "direct_shape_measurements": [
     {
-      "instructions": 362473238,
+      "instructions": 363625769,
       "memo_bytes": 8192,
-      "memory_bytes": 5093547,
+      "memory_bytes": 5121233,
       "next_index": 2
     },
     {
-      "instructions": 364540713,
+      "instructions": 365691996,
       "memo_bytes": 8192,
-      "memory_bytes": 5093547,
+      "memory_bytes": 5121233,
       "next_index": 3
     },
     {
-      "instructions": 365571155,
+      "instructions": 366722438,
       "memo_bytes": 8192,
-      "memory_bytes": 5093547,
+      "memory_bytes": 5121233,
       "next_index": 7
     },
     {
-      "instructions": 367632039,
+      "instructions": 368783322,
       "memo_bytes": 8192,
-      "memory_bytes": 5093547,
+      "memory_bytes": 5121233,
       "next_index": 31
     },
     {
-      "instructions": 372780841,
+      "instructions": 373935532,
       "memo_bytes": 8192,
-      "memory_bytes": 5093547,
+      "memory_bytes": 5121233,
       "next_index": 1023
     },
     {
-      "instructions": 377936459,
+      "instructions": 379087742,
       "memo_bytes": 8192,
-      "memory_bytes": 5093547,
+      "memory_bytes": 5121233,
       "next_index": 32767
     },
     {
-      "instructions": 382056979,
+      "instructions": 383209510,
       "memo_bytes": 8192,
-      "memory_bytes": 5093547,
+      "memory_bytes": 5121233,
       "next_index": 524287
     }
   ],
@@ -128,64 +131,100 @@
     {
       "memo_bytes": 8192,
       "next_index": 2,
-      "prepare_instructions": 340416053,
-      "prepare_memory_bytes": 5100609,
-      "settle_instructions": 23292426,
-      "settle_memory_bytes": 2023922
+      "prepare_instructions": 341795702,
+      "prepare_memory_bytes": 5128295,
+      "settle_instructions": 23619267,
+      "settle_memory_bytes": 2104438
     },
     {
       "memo_bytes": 8192,
       "next_index": 3,
-      "prepare_instructions": 340416053,
-      "prepare_memory_bytes": 5100609,
-      "settle_instructions": 25359901,
-      "settle_memory_bytes": 2085146
+      "prepare_instructions": 341795702,
+      "prepare_memory_bytes": 5128295,
+      "settle_instructions": 25685494,
+      "settle_memory_bytes": 2165662
     },
     {
       "memo_bytes": 8192,
       "next_index": 7,
-      "prepare_instructions": 340416053,
-      "prepare_memory_bytes": 5100609,
-      "settle_instructions": 26390343,
-      "settle_memory_bytes": 2115578
+      "prepare_instructions": 341795702,
+      "prepare_memory_bytes": 5128295,
+      "settle_instructions": 26715936,
+      "settle_memory_bytes": 2196094
     },
     {
       "memo_bytes": 8192,
       "next_index": 31,
-      "prepare_instructions": 340416053,
-      "prepare_memory_bytes": 5100609,
-      "settle_instructions": 28451227,
-      "settle_memory_bytes": 2176442
+      "prepare_instructions": 341795702,
+      "prepare_memory_bytes": 5128295,
+      "settle_instructions": 28776820,
+      "settle_memory_bytes": 2256958
     },
     {
       "memo_bytes": 8192,
       "next_index": 1023,
-      "prepare_instructions": 340416053,
-      "prepare_memory_bytes": 5100609,
-      "settle_instructions": 33599709,
-      "settle_memory_bytes": 2328602
+      "prepare_instructions": 341795702,
+      "prepare_memory_bytes": 5128295,
+      "settle_instructions": 33929030,
+      "settle_memory_bytes": 2409118
     },
     {
       "memo_bytes": 8192,
       "next_index": 32767,
-      "prepare_instructions": 340416053,
-      "prepare_memory_bytes": 5100609,
-      "settle_instructions": 38755647,
-      "settle_memory_bytes": 2480762
+      "prepare_instructions": 341795702,
+      "prepare_memory_bytes": 5128295,
+      "settle_instructions": 39081240,
+      "settle_memory_bytes": 2561278
     },
     {
       "memo_bytes": 8192,
       "next_index": 524287,
-      "prepare_instructions": 340416053,
-      "prepare_memory_bytes": 5100609,
-      "settle_instructions": 42876167,
-      "settle_memory_bytes": 2602490
+      "prepare_instructions": 341795702,
+      "prepare_memory_bytes": 5128295,
+      "settle_instructions": 43203008,
+      "settle_memory_bytes": 2683006
     }
   ],
   "wasm_sha256": {
-    "gloam_pq_verifier": "7bd58fe23657837c00d115744480c6771438deef2cef4c495dbbefecaa60ed2b",
-    "gloam_vault": "aa0c533bb836db477f622a0f4a255d46879c23a3176101da43078e368c448b3d"
+    "gloam_pq_verifier": "230bce31aaa2b9e973ac30ebbc0e3b34d9908eea602a9c7dc360634c9a500c87",
+    "gloam_vault": "2740d0797200b5ba8403f3f2f90a8fed0c1d564ed549a7fd5daeaa25102800c9"
   },
-  "testnet_run": "testnet/2026-12-16T01-37-13-162Z",
-  "baseline_testnet_run": "testnet/2026-12-16T01-20-52-078Z"
+  "previous_statement": {
+    "note": "Circuit 4, the first two-input statement, did not bind the payment message. Its testnet runs below used it; a vault built from this directory now requires circuit 6.",
+    "circuit_id": 4,
+    "circuit_sha256": "f7ce63dff7ef2574b947706287e577abef4190fe3ee3b76faff35c08b0fcd3bb",
+    "blob_keccak256": "18cba911541d8c9ba05586bd613bcb25ef8492d20e8c97b7a13a261f17db70be",
+    "blob_bytes": 118848,
+    "params": {
+      "mu": 14,
+      "nu": 14,
+      "log_m": 6,
+      "log_k": 8,
+      "t": 85,
+      "log_n": 14,
+      "grind": 20,
+      "n_pub": 5
+    },
+    "measurement": {
+      "direct_instructions": 327807972,
+      "staged_instructions": 339162140,
+      "staged_memory_bytes": 3800802,
+      "staging_transactions": 2,
+      "cpu_limit": 400000000,
+      "staged_cpu_fits": true
+    },
+    "vault_measurement": {
+      "instructions": 362093907,
+      "memory_bytes": 5093547,
+      "cpu_limit": 400000000,
+      "cpu_fits": true,
+      "fixture": "synthetic two-leaf starting tree; real compiled vault and verifier"
+    },
+    "wasm_sha256": {
+      "gloam_pq_verifier": "7bd58fe23657837c00d115744480c6771438deef2cef4c495dbbefecaa60ed2b",
+      "gloam_vault": "aa0c533bb836db477f622a0f4a255d46879c23a3176101da43078e368c448b3d"
+    },
+    "testnet_run": "testnet/2026-12-16T01-37-13-162Z",
+    "baseline_testnet_run": "testnet/2026-12-16T01-20-52-078Z"
+  }
 }

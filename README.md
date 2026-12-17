@@ -6,6 +6,61 @@ are built locally from the Gloam circuits and checked by pinned verifier contrac
 
 Status: prototype, running on Stellar testnet. No external review; no mainnet deployment.
 
+## Hardening for mainnet, 17 December 2026
+
+Three changes from the 17 December security review. The testnet vaults in the later
+sections were deployed before them and keep the old behaviour.
+
+- **The private send's proof binds its payment message.** The transfer circuit has a fifth
+  public input, the memo word: Keccak-256 of the exact message bytes with the top three bits
+  cleared. The vault computes it from the message it is given, so a proof copied from the
+  ledger only lands with the payer's own message. This is a new circuit,
+  [`circuits/transfer_memo.circom`](circuits/transfer_memo.circom) (id 5), built by
+  [`circuits/build.py`](circuits/build.py) with its own blob, digest and verifier parts. The
+  vault refuses a transfer verifier for any other circuit. The client seals the message
+  before proving. The two-input experiment's statement binds its message the same way
+  (id 6).
+- **Recent roots live inside the tree's entry.** The vault used to write one entry per root,
+  under a key named by the new root, so any deposit or payment that landed between another
+  call's simulation and its inclusion made that call touch a key outside its footprint, and
+  the network refused it. The vault now keeps its last 256 roots in the tree's own entry, and
+  every key a call writes is known before it is simulated. A proof made against a root stays
+  good while 255 newer roots land. The client simulates and sends the final call again if it
+  still fails on resources or the footprint.
+- **A prepared two-input receipt lives as long as the deadline it records** (one day). The
+  experiment's prepared path used to keep it only the network minimum, about an hour on
+  testnet. Building the experiment with `vault.py --mainnet` leaves out its direct
+  `transfer2`, which runs within 5 percent of the instruction limit.
+
+Measured on the test host with the mainnet limits (before, then after):
+
+| Call | Instructions | Entries read / written | Write bytes |
+| --- | ---: | ---: | ---: |
+| Shield | 199.7M, then 200.7M | 14 / 7, then 13 / 6 | 1,976, then 10,088 |
+| Private send (staged) | 317.4M, then 317.3M | 15 / 7, then 13 / 6 | 1,496, then 9,608 |
+| Cash out (staged) | 294.5M, then 289.6M | 15 / 6, then 15 / 6 | 944, then 944 |
+
+Proof sizes and instruction counts vary a little from proof to proof. Each insert now
+rewrites about 8 KB more of the tree's entry (about 3,500 stroops at mainnet's write rate)
+instead of creating a new persistent entry (about 0.02 XLM with its minimum rent). Keeping
+the larger tree entry costs about 1.4 XLM more per 120 days of rent.
+
+Fresh testnet runs on 17 December, with new Friendbot accounts, completed both flows on
+the hardened code:
+
+| Run | Vault | Records |
+| --- | --- | --- |
+| One input, XLM | `CAZ5ZZLG3FXMGISZ6G4WOKLRGLPB3YWG6NO5U7XG53N7R2JTDXUBWU7A` | [Manifest](testnet/vault/2026-12-17T14-52-12-041Z/manifest.json), [transactions](testnet/vault/2026-12-17T14-52-12-041Z/summary.json) |
+| Two inputs, prepared, XLM | `CBNDQYLZIW6ZP7MSK2FFM73BQ7N5IUX6Z4DY5DN3G4FZLMF24XRWK3LE` | [Manifest](experiments/two-input/testnet/2026-12-17T14-45-41-002Z/manifest.json), [transactions](experiments/two-input/testnet/2026-12-17T14-45-41-002Z/summary.json) |
+
+The memo-bound transfer verifier is `CCDVQVRCZA3LNAOCKIDIRHFPLNNW5U3OW3WJQRKOWMKES7ZTGAHZ77D6`
+(circuit 5) and the two-input verifier is `CDD4NZG7NEOKSTW35MUVI5O4ZQ6DTZ47MOBGU74CJCVXARMBYUYN62D6`
+(circuit 6), both from the experiment's verifier build. Against the morning's one-input
+run on the earlier code, the shield's charged fee went from 0.0814 to 0.0788 XLM and the
+private send's from 0.0649 to 0.0600 XLM, each writing one entry fewer. The private send
+declared 341,904,941 instructions (85.5% of the limit). The apps still point at the earlier
+vaults.
+
 ## Vault result, 16 December 2026
 
 Complete runs passed with XLM and Circle's canonical testnet USDC asset contract.
@@ -45,7 +100,8 @@ recipient addresses map to circuit field elements using SHA-256 of their ScVal
 XDR with the top three bits cleared; the client and vault check the same mapping.
 The client rebuilds the tree from events and verifies every resulting root.
 Encrypted memos use the Gloam SDK receive-key format, including its post-quantum
-hybrid when the recipient supplies that key type.
+hybrid when the recipient supplies that key type. A private send's proof binds the
+exact message bytes, and the vault accepts proofs made against any of its last 256 roots.
 
 ## How to run
 
@@ -93,6 +149,9 @@ node tools/client/src/cli.ts testnet xlm
 
 The client pins downloaded prover artifacts by SHA-256. Set `GLOAM_ARTIFACTS_DIR`
 to a local directory laid out like the web circuit directory to use local copies.
+The memo-bound transfer's files and the prover that includes it are not on the web
+host yet; the client reads them from `circuits/artifacts`, which `circuits/build.py`
+writes.
 The testnet CLI generates its own keys in memory; it accepts no mainnet option.
 USDC funding buys canonical testnet USDC using Friendbot XLM, and fails if that
 market is unavailable. It does not substitute a locally issued token.
@@ -281,7 +340,8 @@ tools/testnet.sh          # deploy on testnet and verify the real proofs there
 ```
 
 - Field arithmetic against arkworks (random and edge values, sums past the reduction limit).
-- Real proofs of all three circuits (two each) verify, natively and in the contract.
+- Real proofs of all four circuits (two each) verify, natively and in the contract: shield,
+  the earlier transfer, the memo-bound transfer the vault uses, and unshield.
 - Refused: flipped bytes across the proof, wrong public inputs, public inputs and proof
   elements that are not canonical (at or above the field order), wrong lengths, a wrong blob
   at deploy.
@@ -292,5 +352,7 @@ tools/testnet.sh          # deploy on testnet and verify the real proofs there
   the hashes and public inputs, not the proof bytes.
 
 `fixtures/` holds proofs made with `pq-cli fixtures` from the monorepo and the circuit blobs
-(their Keccak matches the pinned digests). `limits/` holds the network settings read from
+(their Keccak matches the pinned digests). The memo-bound transfer's blob and proofs come from
+`circuits/build.py`, which recompiles the monorepo's transfer circuit first and checks that
+its prover still rebuilds the monorepo's blob byte for byte. `limits/` holds the network settings read from
 testnet and mainnet RPCs (`stellar network settings`).

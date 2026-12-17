@@ -1,4 +1,4 @@
-import { MAX_AMOUNT, randomSecret } from "./field.ts";
+import { MAX_AMOUNT, memoInput, randomSecret } from "./field.ts";
 import { makeNote, type Note } from "./note.ts";
 import { poseidon3 } from "./poseidon.ts";
 import { TREE_DEPTH, type NoteTree, type MerklePath } from "./tree.ts";
@@ -79,15 +79,22 @@ export function planPayment({ tree, asset, amount, notes, unavailable, allowTwo 
   return { ...selected, root: tree.root(), payment, change, changeOutput };
 }
 
-/** Witness shape for the experimental transfer2 circuit only. Never log or persist the input. */
-export function twoInputWitness(plan: PaymentPlan) {
+/**
+ * Witness shape for the experimental transfer2 circuit (id 6) only. `memo` is the sealed
+ * payment message, exactly the bytes prepare2/settle2 will carry: the proof binds its word,
+ * the last public input. The vault takes the first five as call arguments and computes the
+ * sixth from the message. Never log or persist the input.
+ */
+export function twoInputWitness(plan: PaymentPlan, memo: Uint8Array) {
   if (plan.kind !== "pair") throw new Error("This plan needs a single-input proof.");
+  if (!(memo instanceof Uint8Array)) throw new Error("Seal the payment message before proving.");
   const { root, inputs, payment, changeOutput: change } = plan;
   const nullifiers = inputs.map(i => i.note.nullifier);
+  const m = memoInput(memo);
   return {
-    publicInputs: [root, ...nullifiers, payment.commitment, change.commitment],
+    publicInputs: [root, ...nullifiers, payment.commitment, change.commitment, m],
     input: {
-      root, nullifiers, newCommitment0: payment.commitment, newCommitment1: change.commitment,
+      root, nullifiers, newCommitment0: payment.commitment, newCommitment1: change.commitment, memo: m,
       secretIn: inputs.map(i => i.note.secret), amountIn: inputs.map(i => i.note.amount), asset: payment.assetInput,
       pathElements: inputs.map(i => i.path.pathElements), pathIndices: inputs.map(i => i.path.pathIndices),
       secretPay: payment.secret, amountPay: payment.amount, secretChange: change.secret, amountChange: change.amount,

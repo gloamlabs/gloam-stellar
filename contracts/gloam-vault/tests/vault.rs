@@ -10,7 +10,7 @@ use sha3::{Digest, Keccak256};
 use soroban_sdk::testutils::{Address as _, AuthorizedFunction, AuthorizedInvocation, Events, Ledger, MockAuth, MockAuthInvoke};
 use soroban_sdk::token::{StellarAssetClient, TokenClient};
 use soroban_sdk::xdr::{ContractCostType, ScErrorType};
-use soroban_sdk::{Address, Bytes, BytesN, Env, Error, Event, IntoVal, InvokeError, Symbol, Val, Vec as SVec};
+use soroban_sdk::{Address, Bytes, BytesN, Env, Error, Event, IntoVal, InvokeError, Symbol, Val, Vec as SVec, U256};
 
 mod verifier {
     soroban_sdk::contractimport!(file = "../../target/wasm32v1-none/release/gloam_pq_verifier.wasm");
@@ -69,6 +69,14 @@ impl Step {
     fn proof(&self, env: &Env) -> Bytes {
         Bytes::from_slice(env, &self.proof)
     }
+    /// The payment message a private send's proof was made for (its fifth public input).
+    fn memo(&self) -> std::vec::Vec<u8> {
+        let h = self.v["memo"].as_str().unwrap();
+        (0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect()
+    }
+    fn memo_bytes(&self, env: &Env) -> Bytes {
+        Bytes::from_slice(env, &self.memo())
+    }
 }
 
 // ───────────────────────────────────────────────────────────── the world
@@ -108,7 +116,7 @@ fn world() -> World {
     let env = Env::default();
     let verifiers = vault::Verifiers {
         shield: deploy_verifier(&env, 1, "shield"),
-        transfer: deploy_verifier(&env, 2, "transfer"),
+        transfer: deploy_verifier(&env, 5, "transfer_memo"),
         unshield: deploy_verifier(&env, 3, "unshield"),
     };
     let issuer_admin = Address::generate(&env);
@@ -180,7 +188,12 @@ impl World {
         (hash, parts, Bytes::from_slice(&self.env, &proof[head.len()..]))
     }
 
-    fn try_transfer(&self, sender: &Address, s: &Step, memo: &[u8]) -> Result<u32, u32> {
+    /// A private send with the message its proof was made for.
+    fn try_transfer(&self, sender: &Address, s: &Step) -> Result<u32, u32> {
+        self.try_transfer_with(sender, s, &s.memo())
+    }
+
+    fn try_transfer_with(&self, sender: &Address, s: &Step, memo: &[u8]) -> Result<u32, u32> {
         let (hash, parts, tail) = self.stage(sender, &s.proof);
         let e = &self.env;
         code(self.vault.try_transfer(
@@ -292,7 +305,8 @@ fn shield_send_cash_out_with_costs() {
     report(e, &format!("stage part 0 ({} B)", t.proof.len() - TAIL));
     assert_eq!(parts, 1);
     assert!(w.vault.is_staged(&w.relayer, &hash, &0));
-    let memo = Bytes::from_slice(e, &[7u8; 512]);
+    let memo = t.memo_bytes(e);
+    assert_eq!(t.memo(), [7u8; 512]);
     let index = w.vault.transfer(
         &w.relayer,
         &hash,
@@ -397,7 +411,7 @@ fn stage_sizes() {
         &t.w(e, "nullifier"),
         &t.w(e, "payment"),
         &t.w(e, "change"),
-        &Bytes::new(e),
+        &t.memo_bytes(e),
     );
     let cpu = report(e, &format!("transfer (2 parts staged, tail {} B)", t.proof.len() - 128_000));
     assert!(cpu < 400_000_000);
@@ -412,15 +426,15 @@ fn double_spend_is_refused() {
     w.shield("shield_a");
     w.shield("shield_b");
     let t = Step::load("transfer");
-    w.try_transfer(&w.relayer, &t, &[]).unwrap();
+    w.try_transfer(&w.relayer, &t).unwrap();
     // the same note into other notes, and cashed out, at older roots
-    assert_eq!(w.try_transfer(&w.relayer, &Step::load("transfer_again"), &[]), Err(E::AlreadySpent as u32));
+    assert_eq!(w.try_transfer(&w.relayer, &Step::load("transfer_again")), Err(E::AlreadySpent as u32));
     assert_eq!(
         w.try_unshield(&w.relayer, &Step::load("unshield_a"), &w.asset, &w.recipient, 1000),
         Err(E::AlreadySpent as u32)
     );
     // the same transaction again (its outputs already exist)
-    assert_eq!(w.try_transfer(&w.relayer, &t, &[]), Err(E::DuplicateCommitment as u32));
+    assert_eq!(w.try_transfer(&w.relayer, &t), Err(E::DuplicateCommitment as u32));
     // a cash out twice
     let u = Step::load("unshield");
     w.try_unshield(&w.relayer, &u, &w.asset, &w.recipient, 600).unwrap();
@@ -437,7 +451,7 @@ fn cash_out_spends_the_note_for_good() {
     w.shield("shield_b");
     // A cashed out first, then the private send of A is refused
     assert_eq!(w.try_unshield(&w.relayer, &Step::load("unshield_a"), &w.asset, &w.recipient, 1000), Ok(995));
-    assert_eq!(w.try_transfer(&w.relayer, &Step::load("transfer"), &[]), Err(E::AlreadySpent as u32));
+    assert_eq!(w.try_transfer(&w.relayer, &Step::load("transfer")), Err(E::AlreadySpent as u32));
     w.assert_backed();
 }
 
@@ -450,7 +464,7 @@ fn unknown_roots_are_refused() {
     // a valid proof of a real note, under a root the vault never had
     let fake = Step::load("transfer_unknown_root");
     assert!(!w.vault.is_known_root(&fake.w(e, "root")));
-    assert_eq!(w.try_transfer(&w.relayer, &fake, &[]), Err(E::UnknownRoot as u32));
+    assert_eq!(w.try_transfer(&w.relayer, &fake), Err(E::UnknownRoot as u32));
     // a root word at or above the field order
     let t = Step::load("transfer");
     let (hash, parts, tail) = w.stage(&w.relayer, &t.proof);
@@ -471,7 +485,7 @@ fn wrong_asset_is_refused() {
     assert_eq!(w.try_shield(&w.other, 1000, &a.w(e, "commitment"), &a.proof(e)), Err(E::InvalidProof as u32));
     w.shield("shield_a");
     w.shield("shield_b");
-    w.try_transfer(&w.relayer, &Step::load("transfer"), &[]).unwrap();
+    w.try_transfer(&w.relayer, &Step::load("transfer")).unwrap();
     // a cash out of the note as the other asset (the proof is checked before the balance)
     let u = Step::load("unshield");
     assert_eq!(w.try_unshield(&w.relayer, &u, &w.other, &w.recipient, 600), Err(E::InvalidProof as u32));
@@ -495,16 +509,25 @@ fn a_proof_for_other_inputs_is_refused() {
 
     // transfer: outputs swapped, another nullifier, another known root
     let t = Step::load("transfer");
-    let call = |root: &BytesN<32>, n: &BytesN<32>, p: &BytesN<32>, c: &BytesN<32>| {
+    let call_with = |root: &BytesN<32>, n: &BytesN<32>, p: &BytesN<32>, c: &BytesN<32>, memo: &Bytes| {
         let (hash, parts, tail) = w.stage(&w.relayer, &t.proof);
-        code(w.vault.try_transfer(&w.relayer, &hash, &parts, &tail, root, n, p, c, &Bytes::new(e)))
+        code(w.vault.try_transfer(&w.relayer, &hash, &parts, &tail, root, n, p, c, memo))
     };
+    let call = |root: &BytesN<32>, n: &BytesN<32>, p: &BytesN<32>, c: &BytesN<32>| call_with(root, n, p, c, &t.memo_bytes(e));
     let (root, n, p, c) = (t.w(e, "root"), t.w(e, "nullifier"), t.w(e, "payment"), t.w(e, "change"));
     assert_eq!(call(&root, &n, &c, &p), Err(E::InvalidProof as u32));
     assert_eq!(call(&root, &Step::load("transfer_unknown_root").w(e, "nullifier"), &p, &c), Err(E::InvalidProof as u32));
     assert_eq!(call(&w.vault.root(), &n, &p, &c), Err(E::InvalidProof as u32));
     let other_note = Step::load("transfer_again").w(e, "payment");
     assert_eq!(call(&root, &n, &p, &other_note), Err(E::InvalidProof as u32));
+    // another payment message: none, one byte changed, one byte more
+    let mut other = t.memo();
+    assert_eq!(call_with(&root, &n, &p, &c, &Bytes::new(e)), Err(E::InvalidProof as u32));
+    other[100] ^= 1;
+    assert_eq!(call_with(&root, &n, &p, &c, &Bytes::from_slice(e, &other)), Err(E::InvalidProof as u32));
+    other[100] ^= 1;
+    other.push(7);
+    assert_eq!(call_with(&root, &n, &p, &c, &Bytes::from_slice(e, &other)), Err(E::InvalidProof as u32));
     // and the right inputs still pass
     assert_eq!(call(&root, &n, &p, &c), Ok(2));
 
@@ -550,16 +573,17 @@ fn malformed_calls_are_refused() {
     let call = |parts: u32, tail: &Bytes, p: &BytesN<32>, c: &BytesN<32>, memo: &Bytes| {
         code(w.vault.try_transfer(&w.relayer, &hash, &parts, tail, &root, &n, p, c, memo))
     };
-    assert_eq!(call(parts, &tail, &pay, &pay, &Bytes::new(e)), Err(E::DuplicateCommitment as u32));
+    let memo = t.memo_bytes(e);
+    assert_eq!(call(parts, &tail, &pay, &pay, &memo), Err(E::DuplicateCommitment as u32));
     assert_eq!(call(parts, &tail, &pay, &chg, &Bytes::from_slice(e, &[0; 8_193])), Err(E::MemoTooLarge as u32));
-    assert_eq!(call(5, &tail, &pay, &chg, &Bytes::new(e)), Err(E::TooManyParts as u32));
-    assert_eq!(call(2, &tail, &pay, &chg, &Bytes::new(e)), Err(E::PartMissing as u32));
+    assert_eq!(call(5, &tail, &pay, &chg, &memo), Err(E::TooManyParts as u32));
+    assert_eq!(call(2, &tail, &pay, &chg, &memo), Err(E::PartMissing as u32));
     let mut bad = tail.clone();
     bad.set(10, bad.get(10).unwrap() ^ 1);
-    assert_eq!(call(parts, &bad, &pay, &chg, &Bytes::new(e)), Err(E::ProofHashMismatch as u32));
+    assert_eq!(call(parts, &bad, &pay, &chg, &memo), Err(E::ProofHashMismatch as u32));
     // a failed call keeps the staged parts; the right call goes through
     assert!(w.vault.is_staged(&w.relayer, &hash, &0));
-    assert_eq!(call(parts, &tail, &pay, &chg, &Bytes::new(e)), Ok(2));
+    assert_eq!(call(parts, &tail, &pay, &chg, &memo), Ok(2));
 
     // cash out of 0 or less
     let u = Step::load("unshield");
@@ -578,7 +602,7 @@ fn staged_proofs_cannot_be_hijacked_or_replayed() {
     let (root, n, pay, chg) = (t.w(e, "root"), t.w(e, "nullifier"), t.w(e, "payment"), t.w(e, "change"));
     let (hash, parts, tail) = w.stage(&w.relayer, &t.proof);
     let finish = |sender: &Address, parts: u32, tail: &Bytes| {
-        code(w.vault.try_transfer(sender, &hash, &parts, tail, &root, &n, &pay, &chg, &Bytes::new(e)))
+        code(w.vault.try_transfer(sender, &hash, &parts, tail, &root, &n, &pay, &chg, &t.memo_bytes(e)))
     };
 
     // another sender cannot use the relayer's staged part: parts are keyed by sender
@@ -613,7 +637,7 @@ fn staged_proofs_cannot_be_hijacked_or_replayed() {
     // replay of the same call: its notes exist (checked before the staged parts are even read)
     assert_eq!(finish(&w.relayer, parts, &tail), Err(E::DuplicateCommitment as u32));
     // replay after staging the proof again, by anyone: the note is spent
-    assert_eq!(w.try_transfer(&w.attacker, &t, &[]), Err(E::DuplicateCommitment as u32));
+    assert_eq!(w.try_transfer(&w.attacker, &t), Err(E::DuplicateCommitment as u32));
     w.assert_backed();
 }
 
@@ -624,7 +648,7 @@ fn a_copied_cash_out_still_pays_the_proven_recipient() {
     let w = world();
     w.shield("shield_a");
     w.shield("shield_b");
-    w.try_transfer(&w.relayer, &Step::load("transfer"), &[]).unwrap();
+    w.try_transfer(&w.relayer, &Step::load("transfer")).unwrap();
     let u = Step::load("unshield");
     // the relayer staged it; the attacker copies the bytes and finishes first
     w.stage(&w.relayer, &u.proof);
@@ -834,6 +858,9 @@ fn constructor_checks_the_verifiers_and_fee() {
     // swapped circuits
     let swapped = vault::Verifiers { shield: v.transfer.clone(), transfer: v.shield.clone(), unshield: v.unshield.clone() };
     assert!(!deploy(swapped, FEE_BPS));
+    // the plain transfer verifier (circuit 2): its proofs do not bind the payment message
+    let unbound = deploy_verifier(e, 2, "transfer");
+    assert!(!deploy(vault::Verifiers { shield: v.shield.clone(), transfer: unbound, unshield: v.unshield.clone() }, FEE_BPS));
     // a verifier whose circuit is not loaded
     let empty = e.register(verifier::WASM, (3u32,));
     assert!(!deploy(vault::Verifiers { shield: v.shield.clone(), transfer: v.transfer.clone(), unshield: empty }, FEE_BPS));
@@ -854,4 +881,275 @@ fn address_inputs_match_the_client() {
     ] {
         assert_eq!(w.vault.address_input(&Address::from_str(e, a)), word(e, hex));
     }
+}
+
+// ───────────────────────────────────────────────────────────── copied proofs, races, old roots
+
+/// A private send's proof binds its payment message (its fifth public input). Anyone can copy
+/// the proof bytes from the ledger (the head from the stage transactions, the tail from any
+/// attempt) and stage them under their own address, but with any other message the vault
+/// refuses the proof. The payer's call with its own message still lands, and the payee gets
+/// that message.
+#[test]
+fn a_copied_send_cannot_carry_another_memo() {
+    let w = world();
+    let e = &w.env;
+    w.shield("shield_a");
+    w.shield("shield_b");
+    let t = Step::load("transfer");
+    let (root, n, pay, chg) = (t.w(e, "root"), t.w(e, "nullifier"), t.w(e, "payment"), t.w(e, "change"));
+    let memo = t.memo_bytes(e);
+    let (hash, parts, tail) = w.stage(&w.relayer, &t.proof);
+    let (ah, ap, at) = w.stage(&w.attacker, &t.proof);
+    let mut flipped = t.memo();
+    flipped[0] ^= 1;
+    for junk in [Bytes::from_slice(e, b"not a memo for the payee"), Bytes::new(e), Bytes::from_slice(e, &flipped)] {
+        let r = w.vault.try_transfer(&w.attacker, &ah, &ap, &at, &root, &n, &pay, &chg, &junk);
+        assert_eq!(code(r), Err(E::InvalidProof as u32));
+    }
+    assert!(!w.vault.is_spent(&n) && !w.vault.is_seen(&pay) && !w.vault.is_seen(&chg));
+    let r = w.vault.try_transfer(&w.relayer, &hash, &parts, &tail, &root, &n, &pay, &chg, &memo);
+    let events = e.events().all().filter_by_contract(&w.id);
+    assert_eq!(code(r), Ok(2));
+    let posted = gloam_vault::PaymentMemo { commitment: pay.clone(), memo: memo.clone() };
+    assert!(events.events().contains(&posted.to_xdr(e, &w.id)), "the payer's message is the payment's message");
+    assert_eq!(w.vault.asset(&w.asset).deposited, 1500);
+    w.assert_backed();
+
+    // A copy finished first with the payer's own message only delivers the payer's payment.
+    let w = world();
+    let e = &w.env;
+    w.shield("shield_a");
+    w.shield("shield_b");
+    let (ah, ap, at) = w.stage(&w.attacker, &t.proof);
+    let r = w.vault.try_transfer(&w.attacker, &ah, &ap, &at, &t.w(e, "root"), &t.w(e, "nullifier"), &t.w(e, "payment"), &t.w(e, "change"), &t.memo_bytes(e));
+    let events = e.events().all().filter_by_contract(&w.id);
+    assert_eq!(code(r), Ok(2));
+    let posted = gloam_vault::PaymentMemo { commitment: t.w(e, "payment"), memo: t.memo_bytes(e) };
+    assert!(events.events().contains(&posted.to_xdr(e, &w.id)));
+    assert_eq!(w.try_transfer(&w.relayer, &t), Err(E::DuplicateCommitment as u32));
+    w.assert_backed();
+}
+
+mod probe {
+    use soroban_sdk::auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation};
+    use soroban_sdk::{contract, contractimpl, vec, Address, Env, IntoVal, Symbol, Val, Vec};
+
+    /// A contract account that calls the vault itself, so that the vault's require_auth is met
+    /// as the direct caller and no signature nonce is written: the keys a call touches are only
+    /// the vault's and the token's.
+    #[contract]
+    pub struct Probe;
+
+    fn call(env: &Env, vault: &Address, f: &Symbol, args: &Vec<Val>, asset: &Address, pull: i128) {
+        if pull > 0 {
+            // a deposit pulls `pull` of `asset` from this contract
+            let me = env.current_contract_address();
+            env.authorize_as_current_contract(vec![
+                env,
+                InvokerContractAuthEntry::Contract(SubContractInvocation {
+                    context: ContractContext {
+                        contract: asset.clone(),
+                        fn_name: Symbol::new(env, "transfer"),
+                        args: (me, vault.clone(), pull).into_val(env),
+                    },
+                    sub_invocations: vec![env],
+                }),
+            ]);
+        }
+        env.invoke_contract::<Val>(vault, f, args.clone());
+    }
+
+    fn call_args(env: &Env, vault: &Address, f: &Symbol, args: &Vec<Val>, asset: &Address, pull: i128) -> Vec<Val> {
+        (vault.clone(), f.clone(), args.clone(), asset.clone(), pull).into_val(env)
+    }
+
+    #[contractimpl]
+    impl Probe {
+        /// A simulation: make the call, then fail, so its writes roll back and only the keys
+        /// it touched stay recorded.
+        pub fn simulate(env: Env, vault: Address, f: Symbol, args: Vec<Val>, asset: Address, pull: i128) {
+            call(&env, &vault, &f, &args, &asset, pull);
+            panic!("simulation only");
+        }
+
+        pub fn apply(env: Env, vault: Address, f: Symbol, args: Vec<Val>, asset: Address, pull: i128) {
+            call(&env, &vault, &f, &args, &asset, pull);
+        }
+
+        /// One top-level call (the test host keeps one recorded footprint per top-level call):
+        /// `payer` simulates call B, `other` lands call A if `a_first`, and then B runs with
+        /// storage limited to the keys recorded so far, as its signed transaction would.
+        #[allow(clippy::too_many_arguments)]
+        pub fn race(
+            env: Env,
+            payer: Address,
+            other: Address,
+            a_first: bool,
+            vault: Address,
+            asset: Address,
+            b_fn: Symbol,
+            b_args: Vec<Val>,
+            b_pull: i128,
+            a_fn: Symbol,
+            a_args: Vec<Val>,
+            a_pull: i128,
+        ) -> u32 {
+            let b = call_args(&env, &vault, &b_fn, &b_args, &asset, b_pull);
+            let sim = env.try_invoke_contract::<(), soroban_sdk::Error>(&payer, &Symbol::new(&env, "simulate"), b.clone());
+            assert!(sim.is_err());
+            if a_first {
+                env.invoke_contract::<()>(&other, &Symbol::new(&env, "apply"), call_args(&env, &vault, &a_fn, &a_args, &asset, a_pull));
+            }
+            env.host().switch_to_enforcing_storage().unwrap();
+            env.invoke_contract::<()>(&payer, &Symbol::new(&env, "apply"), b);
+            super::vault::Client::new(&env, &vault).next_index()
+        }
+    }
+}
+
+/// Runs a race on a fresh probe pair: `payer` simulates B, `other` may land A first, then B
+/// runs on its recorded footprint. Returns the vault's next index, or the failure.
+fn race(w: &World, a_first: bool, b: (&str, SVec<Val>, i128), a: (&str, SVec<Val>, i128), payer: &Address, other: &Address) -> Result<u32, String> {
+    let e = &w.env;
+    let top = e.register(probe::Probe, ());
+    let pc = probe::ProbeClient::new(e, &top);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        pc.try_race(payer, other, &a_first, &w.id, &w.asset, &Symbol::new(e, b.0), &b.1, &b.2, &Symbol::new(e, a.0), &a.1, &a.2)
+    }));
+    match r {
+        Ok(Ok(Ok(next))) => Ok(next),
+        Ok(other) => Err(format!("{other:?}")),
+        Err(p) => Err(p.downcast_ref::<String>().cloned().or(p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()),
+    }
+}
+
+fn shield_args(e: &Env, from: &Address, w: &World, s: &Step) -> SVec<Val> {
+    (from.clone(), w.asset.clone(), s.amount(), s.w(e, "commitment"), s.proof(e)).into_val(e)
+}
+
+/// Every key a deposit or payment writes is fixed before it is simulated: the recent roots live
+/// inside the tree's entry, not under a key named by the new root. So a deposit or payment
+/// simulated before another one lands still applies on its recorded footprint, in either
+/// order. (The old vault wrote a key named by the new root, which the network refused as
+/// outside the footprint whenever another insert landed in between.)
+#[test]
+fn an_insert_between_simulation_and_apply_keeps_the_footprint() {
+    for a_first in [false, true] {
+        // a deposit simulated, another deposit landing first
+        let w = world();
+        let e = &w.env;
+        e.cost_estimate().disable_resource_limits();
+        let [payer, other] = core::array::from_fn(|_| e.register(probe::Probe, ()));
+        for p in [&payer, &other] {
+            StellarAssetClient::new(e, &w.asset).mint(p, &1_000);
+        }
+        let (a, b) = (Step::load("shield_a"), Step::load("shield_b"));
+        let r = race(
+            &w,
+            a_first,
+            ("shield", shield_args(e, &payer, &w, &b), b.amount()),
+            ("shield", shield_args(e, &other, &w, &a), a.amount()),
+            &payer,
+            &other,
+        );
+        println!("deposit B, deposit A lands in between: {a_first}: {r:?}");
+        assert_eq!(r, Ok(if a_first { 2 } else { 1 }), "deposit B on its recorded footprint");
+
+        // a payment simulated, a deposit landing first
+        let w = world();
+        let e = &w.env;
+        e.cost_estimate().disable_resource_limits();
+        let [payer, other] = core::array::from_fn(|_| e.register(probe::Probe, ()));
+        StellarAssetClient::new(e, &w.asset).mint(&other, &1_000);
+        w.shield("shield_a");
+        let t = Step::load("transfer");
+        let (hash, parts, tail) = w.stage(&payer, &t.proof);
+        let send: SVec<Val> = soroban_sdk::vec![
+            e,
+            payer.into_val(e),
+            hash.into_val(e),
+            parts.into_val(e),
+            tail.into_val(e),
+            t.w(e, "root").into_val(e),
+            t.w(e, "nullifier").into_val(e),
+            t.w(e, "payment").into_val(e),
+            t.w(e, "change").into_val(e),
+            t.memo_bytes(e).into_val(e),
+        ];
+        let b = Step::load("shield_b");
+        let r = race(&w, a_first, ("transfer", send, 0), ("shield", shield_args(e, &other, &w, &b), b.amount()), &payer, &other);
+        println!("payment, deposit lands in between: {a_first}: {r:?}");
+        assert_eq!(r, Ok(if a_first { 4 } else { 3 }), "the payment on its recorded footprint");
+    }
+}
+
+fn tree_key(e: &Env) -> SVec<Val> {
+    soroban_sdk::vec![e, Symbol::new(e, "Tree").into_val(e)]
+}
+
+/// Records `n` made-up roots as if `n` other deposits and payments had landed.
+fn land_other_roots(w: &World, n: u32) {
+    let e = &w.env;
+    e.as_contract(&w.id, || {
+        let p = e.storage().persistent();
+        let mut t: gloam_vault::tree::Tree = p.get(&tree_key(e)).unwrap();
+        let current = t.root.clone();
+        for i in 0..n {
+            t.root = U256::from_u32(e, 1 + i);
+            t.remember_root();
+        }
+        t.root = current;
+        p.set(&tree_key(e), &t);
+    });
+}
+
+/// The vault keeps its last 256 roots: a proof made against a root stays good while 255 newer
+/// roots land, and is refused as made against an unknown root after that.
+#[test]
+fn a_proof_stays_good_for_the_last_256_roots() {
+    assert_eq!(gloam_vault::tree::RECENT_ROOTS, 256);
+    let t = Step::load("transfer");
+    for (others, known) in [(254, true), (255, false)] {
+        let w = world();
+        let e = &w.env;
+        w.shield("shield_a");
+        // the proof's root is the one after A; B's is the first newer root
+        w.shield("shield_b");
+        land_other_roots(&w, others);
+        assert_eq!(w.vault.is_known_root(&t.w(e, "root")), known, "{} newer roots", others + 1);
+        assert!(w.vault.is_known_root(&w.vault.root()));
+        let sent = w.try_transfer(&w.relayer, &t);
+        assert_eq!(sent, if known { Ok(2) } else { Err(E::UnknownRoot as u32) });
+    }
+}
+
+fn flag_key(e: &Env, kind: &str, w: &BytesN<32>) -> SVec<Val> {
+    (Symbol::new(e, kind), w.clone()).into_val(e)
+}
+
+/// A spent flag is written once with the network's minimum lifetime and never extended, so it
+/// is archived after about 120 days on mainnet. Archival is not deletion: touching the key
+/// restores the old value (the test host models protocol 23's automatic restore), so the note
+/// stays spent.
+#[test]
+fn a_spent_note_stays_spent_after_its_flag_is_archived() {
+    let w = world();
+    let e = &w.env;
+    w.shield("shield_a");
+    w.shield("shield_b");
+    let t = Step::load("transfer");
+    w.try_transfer(&w.relayer, &t).unwrap();
+    let n = t.w(e, "nullifier");
+    let key = flag_key(e, "Spent", &n);
+    use soroban_sdk::testutils::storage::Persistent as _;
+    let ttl = e.as_contract(&w.id, || e.storage().persistent().get_ttl(&key));
+    println!("spent flag lifetime after the spend: {ttl} ledgers (network minimum {})", e.ledger().get().min_persistent_entry_ttl);
+    assert!(ttl < e.ledger().get().min_persistent_entry_ttl, "never extended beyond the minimum");
+    e.ledger().with_mut(|l| l.sequence_number += ttl + 100);
+    // the same note again, through two other proofs, after the flag's lifetime ran out
+    assert_eq!(w.try_unshield(&w.attacker, &Step::load("unshield_a"), &w.asset, &w.recipient, 1000), Err(E::AlreadySpent as u32));
+    assert_eq!(w.try_transfer(&w.attacker, &Step::load("transfer_again")), Err(E::AlreadySpent as u32));
+    assert_eq!(w.token(&w.asset).balance(&w.recipient), 0);
+    w.assert_backed();
 }

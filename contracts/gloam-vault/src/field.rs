@@ -1,7 +1,7 @@
 //! Public inputs as the circuits see them: 32-byte big-endian words below the BN254 scalar
 //! field order r.
 
-use soroban_sdk::{xdr::ToXdr, Address, Env};
+use soroban_sdk::{xdr::ToXdr, Address, Bytes, Env};
 
 /// r, the BN254 scalar field order, big-endian.
 pub const R_BE: [u8; 32] = [
@@ -41,9 +41,24 @@ pub fn address_word(env: &Env, a: &Address) -> [u8; 32] {
     w
 }
 
+/// A payment message as a public input of a private send: Keccak-256 of its exact bytes with
+/// the top three bits cleared, the same reduction as `address_word`. The vault computes it from
+/// the message it is about to post, so a proof copied from the network only lands with the
+/// message its prover chose (`transfer_memo.circom`).
+pub fn memo_word(env: &Env, memo: &Bytes) -> [u8; 32] {
+    memo_word_of_hash(env.crypto().keccak256(memo).to_array())
+}
+
+/// `memo_word` from the message's Keccak-256, for a caller that already hashed it.
+pub fn memo_word_of_hash(mut keccak: [u8; 32]) -> [u8; 32] {
+    keccak[0] &= 0x1f;
+    keccak
+}
+
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
 
     #[test]
@@ -58,6 +73,22 @@ mod tests {
         top[0] = 0x1f;
         top[1..].fill(0xff);
         assert!(is_canonical(&top));
+    }
+
+    #[test]
+    fn memo_words() {
+        let env = Env::default();
+        let hex = |w: [u8; 32]| w.iter().map(|b| std::format!("{b:02x}")).collect::<std::string::String>();
+        // the same vectors as the client's tests (tools/client/src/offchain.test.ts)
+        for (memo, want) in [
+            (&b""[..], "05d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"),
+            (&b"gloam"[..], "0a6de382c21b95033b78be21e24db09e15a087c7e134a66f2aab32bfe94d3d50"),
+            (&[7u8; 8192][..], "1363f243eafce8c455e15f67debe667f6b05bcb50d32b95b0982fa5d499937ec"),
+        ] {
+            let w = memo_word(&env, &Bytes::from_slice(&env, memo));
+            assert!(is_canonical(&w));
+            assert_eq!(hex(w), want);
+        }
     }
 
     #[test]

@@ -22,7 +22,37 @@ fn load(name: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<[u8; 32]>) {
     (blob, p1, p2, pubs)
 }
 
-const ALL: [(Circuit, &str); 3] = [(Circuit::Shield, "shield"), (Circuit::Transfer, "transfer"), (Circuit::Unshield, "unshield")];
+const ALL: [(Circuit, &str); 4] = [
+    (Circuit::Shield, "shield"),
+    (Circuit::Transfer, "transfer"),
+    (Circuit::Unshield, "unshield"),
+    (Circuit::TransferMemo, "transfer_memo"),
+];
+
+/// The memo-bound transfer refuses a proof for another message, a proof without one and the
+/// plain transfer's proof, and the plain transfer refuses the memo-bound proof.
+#[test]
+fn transfer_memo_binds_the_message_word() {
+    let (blob, p1, _, pubs) = load("transfer_memo");
+    let c = Circuit::TransferMemo;
+    assert_eq!(pubs.len(), 5);
+    assert_eq!(verify(&K, c, &blob, &p1, &pubs), Ok(()));
+    let mut other = pubs.clone();
+    other[4] = [0u8; 32];
+    assert!(verify(&K, c, &blob, &p1, &other).is_err());
+    other[4] = pubs[4];
+    other[4][1] ^= 0x40;
+    assert!(verify(&K, c, &blob, &p1, &other).is_err());
+    assert_eq!(verify(&K, c, &blob, &p1, &pubs[..4]), Err(Reject::PublicInputCount));
+    let (tblob, tp1, _, tpubs) = load("transfer");
+    let mut with_memo = tpubs.clone();
+    with_memo.push(pubs[4]);
+    assert!(verify(&K, c, &blob, &tp1, &with_memo).is_err());
+    assert!(verify(&K, Circuit::Transfer, &tblob, &p1, &pubs[..4]).is_err());
+    assert_ne!(Circuit::TransferMemo.digest(), Circuit::Transfer.digest());
+    assert_eq!(Circuit::from_id(5), Some(Circuit::TransferMemo));
+    assert_eq!(Circuit::from_id(4), None);
+}
 
 #[test]
 fn blobs_match_pinned_digests() {

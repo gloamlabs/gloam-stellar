@@ -45,11 +45,67 @@ type InvokeOptions = {
   extraInstructions?: number;
   /** Save this hash durably before sending. A rejected write aborts broadcast. */
   beforeBroadcast?: (hash: string) => Promise<void>;
+  /**
+   * If the transaction fails on chain because the ledger moved between its simulation and its
+   * inclusion (it touched an entry outside its declared footprint, or needed more resources
+   * than it declared), simulate it again against the new state and send it once more. Only
+   * for a call whose failure undoes everything it did, such as the vault's final spending
+   * call: its staged proof parts are still in place, so only that call is repeated. A
+   * contract error (a spent note, an unknown root) is never retried.
+   */
+  resendIfStale?: boolean;
 };
 
 export type Sent = { record: TxRecord; returnValue?: xdr.ScVal };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The transaction's result code and each operation's host-function result code. */
+export function resultCodes(result: xdr.TransactionResult | undefined): string[] {
+  const codes: string[] = [];
+  const r = result?.result;
+  if (!r) return codes;
+  codes.push(r.type);
+  for (const op of "results" in r ? r.results : []) {
+    if (op.type === "opInner" && op.tr.type === "invokeHostFunction") codes.push(op.tr.invokeHostFunctionResult.type);
+  }
+  return codes;
+}
+
+/** Every diagnostic event's topics and data as text, for classifying a failure. */
+export function diagnosticText(events: xdr.DiagnosticEvent[] | undefined): string {
+  const text = (v: xdr.ScVal) => {
+    try {
+      return JSON.stringify(scValToNative(v), (_, x) => (typeof x === "bigint" ? x.toString() : x));
+    } catch {
+      return v.type;
+    }
+  };
+  return (events ?? [])
+    .map((e) => {
+      try {
+        const body = e.event.body.v0;
+        return [...body.topics.map(text), text(body.data)].join(" ");
+      } catch {
+        return "";
+      }
+    })
+    .join("\n");
+}
+
+/**
+ * Whether a transaction that failed on chain may have failed only because the ledger moved
+ * after it was simulated, so that a fresh simulation can succeed: it needed more than its
+ * declared resources, touched a ledger entry outside its declared footprint, or found an entry
+ * archived that a new simulation would restore. Without diagnostic events a trap cannot be
+ * told apart, so it counts too. A contract's own error (a spent note, an unknown root) never
+ * does. Nothing is resent unless the new simulation succeeds against the new state.
+ */
+export function isStaleSimulation(codes: string[], diagnostics: string): boolean {
+  if (diagnostics.includes('"type":"contract"')) return false;
+  if (codes.includes("invokeHostFunctionResourceLimitExceeded") || codes.includes("invokeHostFunctionEntryArchived")) return true;
+  return codes.includes("invokeHostFunctionTrapped") && (diagnostics.trim() === "" || diagnostics.includes("outside of the footprint"));
+}
 
 function diagnostics(events: xdr.DiagnosticEvent[] | undefined): string {
   if (!events?.length) return "";
@@ -98,6 +154,20 @@ export class Chain {
   }
 
   async send(step: string, signer: Keypair, op: xdr.Operation, opts: InvokeOptions & { classic?: boolean } = {}): Promise<Sent> {
+    try {
+      return await this.sendOnce(step, signer, op, opts);
+    } catch (e) {
+      if (!(e instanceof StaleSimulation) || !opts.resendIfStale) throw e instanceof StaleSimulation ? e.cause : e;
+      console.log(`${step}: the ledger moved after simulation (${e.hash} failed); simulating and sending again`);
+      try {
+        return await this.sendOnce(`${step}-resent`, signer, op, opts);
+      } catch (again) {
+        throw again instanceof StaleSimulation ? again.cause : again;
+      }
+    }
+  }
+
+  private async sendOnce(step: string, signer: Keypair, op: xdr.Operation, opts: InvokeOptions & { classic?: boolean }): Promise<Sent> {
     const account = await this.server.getAccount(signer.publicKey());
     const raw = new TransactionBuilder(account, { fee: "1000", networkPassphrase: this.net.passphrase })
       .addOperation(op)
@@ -137,9 +207,32 @@ export class Chain {
       throw new Error(`${step}: outcome unknown for ${expectedHash}. Check before retrying.`);
     }
     if (got.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
-      const detail = got && "resultXdr" in got && got.resultXdr ? got.resultXdr.result.type : got?.status;
-      const diag = got && "diagnosticEventsXdr" in got ? diagnostics(got.diagnosticEventsXdr) : "";
-      throw new Error(`${step}: failed (${detail}) ${res.hash}\n${diag}`);
+      const result = "resultXdr" in got ? got.resultXdr : undefined;
+      const events = "diagnosticEventsXdr" in got ? got.diagnosticEventsXdr : undefined;
+      const codes = resultCodes(result);
+      const failure = new Error(`${step}: failed (${codes.join(", ") || got.status}) ${res.hash}\n${diagnostics(events)}`);
+      if (isStaleSimulation(codes, diagnosticText(events))) {
+        const fee = result ? Number(result.feeCharged) : 0;
+        const record: TxRecord = {
+          step: `${step} (failed: ledger moved after simulation)`,
+          hash: res.hash,
+          ledger: "ledger" in got ? got.ledger : 0,
+          tx_bytes,
+          instructions: resources?.instructions ?? 0,
+          disk_read_bytes: resources?.diskReadBytes ?? 0,
+          write_bytes: resources?.writeBytes ?? 0,
+          read_entries: resources?.footprint.readOnly.length ?? 0,
+          write_entries: resources?.footprint.readWrite.length ?? 0,
+          fee_charged: fee,
+          non_refundable_resource_fee: 0,
+          refundable_resource_fee: 0,
+          rent_fee: 0,
+        };
+        this.records.push(record);
+        await this.onRecord?.(record);
+        throw new StaleSimulation(res.hash, failure);
+      }
+      throw failure;
     }
     const record: TxRecord = {
       step,
@@ -204,6 +297,17 @@ export class Chain {
       .build();
     const sim = await this.server.simulateTransaction(tx);
     return rpc.Api.isSimulationError(sim) ? sim.error : null;
+  }
+}
+
+/** A transaction that failed on chain only because the ledger moved after its simulation. */
+class StaleSimulation extends Error {
+  readonly hash: string;
+  override readonly cause: Error;
+  constructor(hash: string, cause: Error) {
+    super(cause.message);
+    this.hash = hash;
+    this.cause = cause;
   }
 }
 
