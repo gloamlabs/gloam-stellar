@@ -30,6 +30,8 @@ fn apply_combine(env: Env, nullifier0: BytesN<32>, nullifier1: BytesN<32>,
         set_flag(&env, &Key::Seen(change.clone()));
         let (index, new_root) = insert(&env, &[&payment, &change]);
         keep_instance(&env);
+        record(&env, Record::Payment(env.ledger().sequence(), index, new_root.clone(), payment.clone(),
+            change.clone(), soroban_sdk::vec![&env, nullifier0.clone(), nullifier1.clone()], memo.clone()));
         Combined { nullifier0, nullifier1, payment: payment.clone(), change, index, root: new_root }.publish(&env);
         if !memo.is_empty() {
             PaymentMemo { commitment: payment, memo }.publish(&env);

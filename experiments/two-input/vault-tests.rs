@@ -334,3 +334,50 @@ fn prepare_refuses_bad_proofs_and_staged_proof_hijacking() {
     w.client().prepare2(&w.sender, &hash, &parts, &tail, &w.pubs[0], &w.pubs[1], &w.pubs[2], &w.pubs[3], &w.pubs[4], &memo);
     assert_eq!(w.settle(&memo), Ok(2));
 }
+
+#[test]
+fn history_only_records_successful_settlement() {
+    let w = World::new();
+    let memo = Bytes::from_slice(&w.env, b"private ciphertext");
+    w.prepare(&memo);
+    assert_eq!(w.client().history(&BytesN::from_array(&w.env, &[0u8; 32])).0, 0);
+    assert!(w.settle(&Bytes::new(&w.env)).is_err());
+    assert_eq!(w.client().history(&BytesN::from_array(&w.env, &[0u8; 32])).0, 0);
+    assert_eq!(w.settle(&memo), Ok(2));
+    assert!(w.settle(&memo).is_err());
+    let (count, root, page, next) = w.client().history(&BytesN::from_array(&w.env, &[0u8; 32]));
+    assert_eq!(count, 1);
+    assert_eq!(root, w.client().root());
+    match page.get(0).unwrap() {
+        vault::Record::Payment(_, index, saved, payment, change, spent, ciphertext) => {
+            assert_eq!(index, 2);
+            assert_eq!(saved, root);
+            assert_eq!(payment, w.pubs[3]);
+            assert_eq!(change, w.pubs[4]);
+            assert_eq!(spent.len(), 2);
+            assert_eq!(ciphertext, memo);
+        }
+        _ => panic!("wrong entry"),
+    }
+    assert_eq!(next, BytesN::from_array(&w.env, &[0u8; 32]));
+}
+
+#[test]
+fn history_pages_keep_their_cursor_after_a_new_write() {
+    let w = World::new();
+    let zero = BytesN::from_array(&w.env, &[0u8; 32]);
+    let append = |i: u8| w.env.as_contract(&w.id, || {
+        record(&w.env, Record::Withdrawal(1, BytesN::from_array(&w.env, &[i; 32]),
+            w.sender.clone(), w.sender.clone(), i as i128, 0));
+    });
+    for i in 1..=10 { append(i); }
+    let (size, _, page, cursor) = w.client().history(&zero);
+    assert_eq!((size, page.len()), (10, 8));
+    append(11);
+    let (size, _, older, end) = w.client().history(&cursor);
+    assert_eq!((size, older.len(), end), (11, 2, zero));
+    match older.get(0).unwrap() {
+        vault::Record::Withdrawal(_, _, _, _, amount, _) => assert_eq!(amount, 2),
+        _ => panic!("unexpected record"),
+    }
+}

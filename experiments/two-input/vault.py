@@ -56,13 +56,17 @@ patch(lib, [
     ('pub const MAX_PARTS: u32 = 4;', f"pub const MAX_PARTS: u32 = {PARAMS.get('max_staged_parts', 4)};"),
     ('const KEEP_TTL: u32 = 120 * DAY;', 'const KEEP_TTL: u32 = 1_000_000;'),
     ('const KEEP_THRESHOLD: u32 = 30 * DAY;', 'const KEEP_THRESHOLD: u32 = 500_000;'),
-    ('    Verifiers,\n', '    Verifiers,\n    CombineVerifier,\n    Prepared2(Address, BytesN<32>),\n'),
+    ('    Verifiers,\n', '    Verifiers,\n    CombineVerifier,\n    RecordCount,\n    Head,\n    Record(BytesN<32>),\n    Prepared2(Address, BytesN<32>),\n'),
+    ('        Shielded { commitment,', '        record(&env, Record::Deposit(env.ledger().sequence(), index, root.clone(), commitment.clone(), from.clone(), asset.clone(), amount));\n        Shielded { commitment,'),
+    ('        Transferred { nullifier,', '        record(&env, Record::Payment(env.ledger().sequence(), index, new_root.clone(), payment.clone(), change.clone(), soroban_sdk::vec![&env, nullifier.clone()], memo.clone()));\n        Transferred { nullifier,'),
+    ('        Unshielded { nullifier,', '        record(&env, Record::Withdrawal(env.ledger().sequence(), nullifier.clone(), asset.clone(), to.clone(), amount, fee));\n        Unshielded { nullifier,'),
     ('    BadLimit = 29,', '    BadLimit = 29,\n    DuplicateInput = 30,\n    PreparedMissing = 31,'),
     ('// ───────────────────────────────────────────────────────────── events', event + '// ───────────────────────────────────────────────────────────── events'),
-    ('limits: Vec<Limit>) {', 'limits: Vec<Limit>, combine_verifier: Address) {\n        let cv = VerifierClient::new(&env, &combine_verifier);\n        ensure(&env, cv.circuit() == 4, Error::WrongVerifier);\n        ensure(&env, cv.ready(), Error::VerifierNotReady);\n        env.storage().instance().set(&Key::CombineVerifier, &combine_verifier);'),
+    ('limits: Vec<Limit>) {', 'limits: Vec<Limit>, combine_verifier: Address) {\n        let cv = VerifierClient::new(&env, &combine_verifier);\n        ensure(&env, cv.circuit() == 4, Error::WrongVerifier);\n        ensure(&env, cv.ready(), Error::VerifierNotReady);\n        env.storage().instance().set(&Key::CombineVerifier, &combine_verifier);\n        env.storage().instance().set(&Key::Head, &BytesN::from_array(&env, &[0u8; 32]));\n        env.storage().instance().set(&Key::RecordCount, &0u32);'),
     ('    // ───────────────────────────────────────────────────────── cash out', (HERE / 'transfer2.rs').read_text() + '\n    // ───────────────────────────────────────────────────────── cash out'),
 ])
 with lib.open('a') as f:
+    f.write('\n' + (HERE / 'archive.rs').read_text())
     f.write('\n' + (HERE / 'transfer2-helpers.rs').read_text())
     f.write('\n#[cfg(test)]\nmod combine_tests;\n')
 shutil.copy2(HERE / 'vault-tests.rs', target / 'src/combine_tests.rs')

@@ -138,13 +138,51 @@ still be measured. `staged_cpu_fits` is a comparison with the recorded 400M CPU
 limit, not a successful network transaction. Transaction envelopes, the vault's
 own checks/tree writes, storage limits and live network simulation must also fit.
 
+## Testnet app deployment
+
+`app-testnet.json` pins the separate app vault, deployed at ledger 6297647.
+Only this build writes a persistent history alongside successful deposits,
+payments (one or two inputs) and withdrawals. It retains the existing public
+event fields, including the encrypted memo. No private opening is recorded.
+The list head and count are instance fields. Each immutable row is keyed by
+a tagged commitment or withdrawal nullifier fixed before simulation. A numeric
+slot raced against unrelated writes on a discarded test vault. The linked
+layout avoids that slot race. Other contract state can still change between
+simulation and broadcast.
+
+Call `history` with 32 zero bytes, then with the returned cursor until zero.
+Each result contains total count, tree root, at most eight records newest
+first and the next cursor. Restart a read if count or root changed. Check
+indices, spent nullifiers and intermediate roots in chronological order.
+Clients reconstruct activity with a vault-specific backup. A network reset
+requires a fresh deployment. Persistent entries can be archived.
+
+Run `node src/history-lifetime.ts` from `tools/client` to inventory live
+history keys, instance, code and tree. Save its JSON before expiry. Exit 2
+flags entries for maintenance. This read-only command neither renews entries
+nor covers verifier and unrelated vault state. Use the Stellar CLI on testnet
+with a dedicated test signer to extend data before expiry, for example
+
+```sh
+stellar contract extend --network testnet --source-account "$TEST_SIGNER" --id "$VAULT" --key-xdr "$KEY_XDR" --durability persistent --ledgers-to-extend 1000000
+```
+
+Use the instance or code options for those rows. See the [Stellar restoration guide](https://developers.stellar.org/docs/tools/cli/cookbook/restore-contract-storage)
+if archived. A simulation alone does not extend lifetime.
+
+After the standard build, `python3 browser.py` builds the four-circuit WASM
+and prints SHA-256 pins for the browser and phone. The testnet apps use
+`prepare2` followed by `settle2`. The standard SDK remains separate.
+The updated compiled vault passed 12 focused tests. The app round trips
+settled [XLM](https://stellar.expert/explorer/testnet/tx/a6ed30c1bf098df78516e64eee27394c4f7249acbf0389c571f0b95cee076906)
+and [USDC](https://stellar.expert/explorer/testnet/tx/1ed404c7fa0608085dfa005cdadee78353c33598a05db30bacef3042b96fcf26)
+from two deposits with recipient and change withdrawals.
+
 ## Remaining product work
 
 A production version needs wider resource coverage, a stable reviewed circuit/verifier
 and vault interface, general client/SDK support for two-input planning and the
-new event, recovery/indexing support, and external review. The regular app and
-phone have not been wired to this prototype. Existing immutable deployments gain
-nothing from these experimental files.
+new event, recovery/indexing support, and external review. The testnet UI is gated. Existing immutable deployments are unchanged.
 
 Tests establish the listed behavior for the examined cases, not a security proof
 or production readiness. Both XLM (direct) and USDC (prepared) combining have run on testnet. The full
