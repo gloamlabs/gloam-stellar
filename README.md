@@ -8,8 +8,8 @@ Status: prototype, running on Stellar testnet. No external review; no mainnet de
 
 ## Hardening for mainnet, 17 December 2026
 
-Three changes from the 17 December security review. The testnet vaults listed below
-were deployed before them and keep the old behaviour.
+Three changes from the 17 December security review. The testnet vaults in the later
+sections were deployed before them and keep the old behaviour.
 
 - **The private send's proof binds its payment message.** The transfer circuit has a fifth
   public input, the memo word: Keccak-256 of the exact message bytes with the top three bits
