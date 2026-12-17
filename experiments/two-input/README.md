@@ -157,15 +157,30 @@ indices, spent nullifiers and intermediate roots in chronological order.
 Clients reconstruct activity with a vault-specific backup. A network reset
 requires a fresh deployment. Persistent entries can be archived.
 
-Run `node src/history-lifetime.ts` from `tools/client` to inventory live
-history keys, instance, code and tree. Save its JSON before expiry. Exit 2
-flags entries for maintenance below 500,000 remaining ledgers. For a manual
-renewal, run `node src/history-lifetime.ts --renew-testnet` during a quiet
-period. This prints the pre-renewal inventory, uses a fresh Friendbot account
-only if needed, and extends live entries to 1,000,000 ledgers in batches of
-up to 16. Each batch is capped at 5 test XLM and checked after settlement.
-Run the read-only inventory again to see the new lifetimes. No scheduler is
-installed. Maintain verifier and unrelated vault state separately.
+### Testnet maintenance
+
+[Stellar testnet storage renewal](../../.github/workflows/stellar-testnet-renewal.yml)
+runs daily at 04:23 UTC on the default branch `pq-verifier`. Use Run workflow
+in GitHub Actions for an extra check. It needs only read access. A fresh
+Friendbot signer is created in memory only if entries need extending.
+The workflow checks a second inventory after renewal, retries up to twice
+and fails visibly if verification cannot complete. Check Actions after
+inactivity, network resets or changes to the default branch.
+
+From `tools/client`, run `node src/history-lifetime.ts` for a read-only JSON
+inventory. Exit 2 flags low or missing entries. Save the inventory before
+expiry. The scheduled `--auto-testnet` option renews only live entries below
+500,000 remaining ledgers to 1,000,000. The manual `--renew-testnet` option
+tops up all live entries below the target. Both print the pre-renewal inventory
+and check each batch after settlement. Each batch uses at most 5 test XLM.
+Large code and verifier entries are processed separately.
+
+Coverage includes the app vault, tree, assets, roots, commitment and spend
+markers, activity records and all four verifiers with their code and blob
+parts. The inventory excludes temporary staging data, prepared receipts,
+governance proposals and external token contracts. A changed deployment
+requires updated pins. Treat an archived entry or reset as an incident.
+Automatic renewal cannot undo a reset.
 
 The first two [renewal](https://stellar.expert/explorer/testnet/tx/f98597cead6fae387e59514ec1fe863a3fde48dc59728eea78bdcdd64d26a888)
 [batches](https://stellar.expert/explorer/testnet/tx/f8333bf14d9cb7189088467758aed30d5c2c1d730c3333e22a62cf563bb65a00)
