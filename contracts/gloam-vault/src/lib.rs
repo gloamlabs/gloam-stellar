@@ -6,7 +6,8 @@
 //! - `shield`: deposit a token (any Stellar asset contract or SEP-41 token the owner listed)
 //!   with a post-quantum proof that the new note commits to exactly the amount and asset sent.
 //! - `stage`, then `transfer`: a private send. One note in, two notes out (payment and change),
-//!   proven against a known root of the note tree, with an optional encrypted payment message.
+//!   proven against a recent root of the note tree, with an optional encrypted payment message
+//!   that the proof binds (circuit 5, `circuits/transfer_memo.circom`).
 //! - `stage`, then `unshield`: cash out a note to any address, less the cash-out fee, which
 //!   stays in the vault until anyone calls `collect_fees` to send it to the fee recipient.
 //!
@@ -17,7 +18,12 @@
 //! joins them with the tail, checks the Keccak, computes every public input itself from its
 //! own arguments and state, and asks the circuit's verifier contract about exactly those
 //! inputs. Verification and the state change happen in the same invocation, so there is no
-//! verified-but-unspent record that anyone could replay or take over.
+//! verified-but-unspent record that anyone could replay or take over. Proof bytes are public
+//! once sent, so everything a copied proof could be finished with (the outputs, the cash-out
+//! recipient, the payment message) is a public input.
+//!
+//! Every call writes ledger keys fixed by its own arguments, never by the state it lands on:
+//! the last 256 roots live in the tree's entry, so calls simulated at the same time all apply.
 //!
 //! The owner (meant to be a multisig) can list assets and raise deposit limits or the fee
 //! only after a 3-day public notice (`queue_change`, `execute_change`); it can close deposits
@@ -31,7 +37,8 @@ mod poseidon;
 pub mod poseidon_consts;
 pub mod tree;
 
-use field::{address_word, amount_word, is_canonical};
+use field::{address_word, amount_word, is_canonical, memo_word_of_hash};
+pub use field::memo_word;
 use poseidon::Poseidon;
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype, panic_with_error, token, xdr::ToXdr, Address,
@@ -129,7 +136,6 @@ enum Key {
     Fee,
     Tree,
     Asset(Address),
-    Root(BytesN<32>),
     Spent(BytesN<32>),
     Seen(BytesN<32>),
     Change(BytesN<32>),
@@ -384,7 +390,8 @@ fn take_proof(env: &Env, sender: &Address, proof_hash: &BytesN<32>, parts: u32, 
     proof
 }
 
-/// Insert one or two notes, record the new root as known, and return (first index, root).
+/// Insert one or two notes, record the new root among the recent roots, and return (first
+/// index, root). Writes only the tree's entry, whatever the tree holds.
 fn insert(env: &Env, leaves: &[&BytesN<32>]) -> (u32, BytesN<32>) {
     let h = Poseidon::new(env);
     let mut t = load_tree(env);
@@ -393,10 +400,15 @@ fn insert(env: &Env, leaves: &[&BytesN<32>]) -> (u32, BytesN<32>) {
         xs[i] = to_u256(env, l);
     }
     let index = t.insert(env, &h, &xs[..leaves.len()]).unwrap_or_else(|| fail(env, Error::TreeFull));
+    t.remember_root();
     let root = to_word(env, &t.root);
     save_tree(env, &t);
-    set_flag(env, &Key::Root(root.clone()));
     (index, root)
+}
+
+/// Whether `root` is one of the last `RECENT_ROOTS` roots of the note tree.
+fn known_root(env: &Env, root: &BytesN<32>) -> bool {
+    load_tree(env).knows_root(&root.to_array())
 }
 
 fn check_new_commitment(env: &Env, c: &BytesN<32>) {
@@ -446,11 +458,12 @@ pub struct GloamVault;
 
 #[contractimpl]
 impl GloamVault {
-    /// `verifiers`: the shield, transfer and unshield verifier contracts, each checked to be
-    /// for its circuit and fully loaded. They can never change. `limits`: the assets listed at
-    /// deploy; anything else is listed later through the 3-day notice.
+    /// `verifiers`: the shield (circuit 1), memo-bound transfer (circuit 5) and unshield
+    /// (circuit 3) verifier contracts, each checked to be for its circuit and fully loaded.
+    /// They can never change. `limits`: the assets listed at deploy; anything else is listed
+    /// later through the 3-day notice.
     pub fn __constructor(env: Env, owner: Address, verifiers: Verifiers, fee_bps: u32, fee_recipient: Address, limits: Vec<Limit>) {
-        for (addr, id) in [(&verifiers.shield, 1u32), (&verifiers.transfer, 2), (&verifiers.unshield, 3)] {
+        for (addr, id) in [(&verifiers.shield, 1u32), (&verifiers.transfer, 5), (&verifiers.unshield, 3)] {
             let v = VerifierClient::new(&env, addr);
             ensure(&env, v.circuit() == id, Error::WrongVerifier);
             ensure(&env, v.ready(), Error::VerifierNotReady);
@@ -459,10 +472,7 @@ impl GloamVault {
         inst.set(&Key::Owner, &owner);
         inst.set(&Key::Verifiers, &verifiers);
         set_fee(&env, fee_bps, fee_recipient);
-        let t = Tree::empty(&env);
-        let root = to_word(&env, &t.root);
-        save_tree(&env, &t);
-        set_flag(&env, &Key::Root(root));
+        save_tree(&env, &Tree::empty(&env));
         for l in limits.iter() {
             set_limit(&env, &l.asset, l.per_deposit, l.total);
         }
@@ -524,9 +534,11 @@ impl GloamVault {
 
     /// Spend the note behind `nullifier` into the notes `payment` and `change`. The proof is
     /// `sender`'s staged parts `0..parts` followed by `tail`, and must hash to `proof_hash`; it
-    /// is checked against (root, nullifier, payment, change). `memo` (may be empty) is an
-    /// encrypted message for the payment's receiver. `sender` authorizes (proof_hash, parts,
-    /// root, nullifier, payment, change, Keccak of memo). Returns the payment note's index.
+    /// is checked against (root, nullifier, payment, change, memo word). `memo` (may be empty)
+    /// is an encrypted message for the payment's receiver; its word (`memo_word`) is a public
+    /// input, so nobody who copies the proof can post another message with it. `root` must be
+    /// one of the last 256 roots. `sender` authorizes (proof_hash, parts, root, nullifier,
+    /// payment, change, Keccak of memo). Returns the payment note's index.
     #[allow(clippy::too_many_arguments)]
     pub fn transfer(
         env: Env,
@@ -540,9 +552,10 @@ impl GloamVault {
         change: BytesN<32>,
         memo: Bytes,
     ) -> u32 {
-        let memo_hash = env.crypto().keccak256(&memo).to_bytes();
+        let memo_hash = env.crypto().keccak256(&memo).to_array();
         sender.require_auth_for_args(
-            (proof_hash.clone(), parts, root.clone(), nullifier.clone(), payment.clone(), change.clone(), memo_hash).into_val(&env),
+            (proof_hash.clone(), parts, root.clone(), nullifier.clone(), payment.clone(), change.clone(), BytesN::from_array(&env, &memo_hash))
+                .into_val(&env),
         );
         ensure(&env, memo.len() <= MAX_MEMO, Error::MemoTooLarge);
         let r = field_word(&env, &root);
@@ -551,10 +564,11 @@ impl GloamVault {
         check_new_commitment(&env, &change);
         ensure(&env, payment != change, Error::DuplicateCommitment);
         ensure(&env, !flag(&env, &Key::Spent(nullifier.clone())), Error::AlreadySpent);
-        ensure(&env, flag(&env, &Key::Root(root.clone())), Error::UnknownRoot);
+        ensure(&env, known_root(&env, &root), Error::UnknownRoot);
 
         let proof = take_proof(&env, &sender, &proof_hash, parts, &tail);
-        require_proof(&env, &verifiers(&env).transfer, &proof, &[r, n, payment.to_array(), change.to_array()]);
+        let inputs = [r, n, payment.to_array(), change.to_array(), memo_word_of_hash(memo_hash)];
+        require_proof(&env, &verifiers(&env).transfer, &proof, &inputs);
 
         set_flag(&env, &Key::Spent(nullifier.clone()));
         set_flag(&env, &Key::Seen(payment.clone()));
@@ -595,7 +609,7 @@ impl GloamVault {
         let r = field_word(&env, &root);
         let n = field_word(&env, &nullifier);
         ensure(&env, !flag(&env, &Key::Spent(nullifier.clone())), Error::AlreadySpent);
-        ensure(&env, flag(&env, &Key::Root(root.clone())), Error::UnknownRoot);
+        ensure(&env, known_root(&env, &root), Error::UnknownRoot);
 
         let proof = take_proof(&env, &sender, &proof_hash, parts, &tail);
         let inputs = [r, n, address_word(&env, &asset), amount_word(amount), address_word(&env, &to)];
@@ -706,9 +720,10 @@ impl GloamVault {
         load_tree(&env).next
     }
 
-    /// Every root the tree has had after a deposit or a private send stays valid.
+    /// Whether a proof made against `root` is accepted: the current root and the 255 before
+    /// it (one per deposit or private send). An older root needs a fresh proof.
     pub fn is_known_root(env: Env, root: BytesN<32>) -> bool {
-        flag(&env, &Key::Root(root))
+        known_root(&env, &root)
     }
 
     pub fn is_spent(env: Env, nullifier: BytesN<32>) -> bool {
@@ -743,7 +758,8 @@ impl GloamVault {
     }
 
     /// The public input an address stands for in a proof (a note's asset, a cash out's
-    /// recipient): SHA-256 of its XDR with the top three bits cleared.
+    /// recipient): SHA-256 of its XDR with the top three bits cleared. (A payment message's
+    /// input is Keccak-256 of its bytes with the top three bits cleared.)
     pub fn address_input(env: Env, address: Address) -> BytesN<32> {
         BytesN::from_array(&env, &address_word(&env, &address))
     }

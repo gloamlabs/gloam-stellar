@@ -9,13 +9,23 @@
 //! plus the number of levels before the paths meet). The resulting root and stored subtrees are
 //! the same as two single inserts; only the root between the two is never formed, so it is not
 //! a known root.
+//!
+//! The tree's entry also holds the last `RECENT_ROOTS` roots, the roots a proof may be made
+//! against. They live in this one entry rather than one entry per root so that every insert
+//! writes the same ledger keys whatever the tree looks like when it lands: a transaction
+//! simulated before someone else's deposit or payment still applies after it.
 
 use crate::poseidon::{u256, Poseidon};
 use crate::poseidon_consts::ZEROS;
-use soroban_sdk::{contracttype, Env, Vec, U256};
+use soroban_sdk::{contracttype, Bytes, Env, Vec, U256};
 
 pub const DEPTH: u32 = 20;
 pub const CAPACITY: u32 = 1 << DEPTH;
+/// How many roots stay valid: the current one and the 255 before it. Each deposit or private
+/// send makes one root, so a proof stays usable until 255 others have landed after the root it
+/// was made against (minutes even if every ledger were full of vault calls; tools/fees.py has
+/// the cost of the entry's size).
+pub const RECENT_ROOTS: u32 = 256;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -26,6 +36,11 @@ pub struct Tree {
     pub root: U256,
     /// filled[i]: the last left node written at height i (the subtree a later right node pairs with).
     pub filled: Vec<U256>,
+    /// The last `RECENT_ROOTS` roots, 32 bytes each, oldest overwritten first. Slots not yet
+    /// used are zero, which is never a root.
+    pub recent: Bytes,
+    /// The slot holding the current root.
+    pub latest: u32,
 }
 
 impl Tree {
@@ -34,7 +49,27 @@ impl Tree {
         for i in 0..DEPTH as usize {
             filled.push_back(u256(env, &ZEROS[i]));
         }
-        Tree { next: 0, root: u256(env, &ZEROS[DEPTH as usize]), filled }
+        let mut recent = Bytes::from_array(env, &ZEROS[DEPTH as usize]);
+        recent.extend_from_array(&[0u8; 32 * (RECENT_ROOTS as usize - 1)]);
+        Tree { next: 0, root: u256(env, &ZEROS[DEPTH as usize]), filled, recent, latest: 0 }
+    }
+
+    /// Record the current root as the latest known root, overwriting the oldest.
+    pub fn remember_root(&mut self) {
+        self.latest = (self.latest + 1) % RECENT_ROOTS;
+        let mut w = [0u8; 32];
+        self.root.to_be_bytes().copy_into_slice(&mut w);
+        self.recent.copy_from_slice(self.latest * 32, &w);
+    }
+
+    /// Whether `root` is one of the last `RECENT_ROOTS` roots.
+    pub fn knows_root(&self, root: &[u8; 32]) -> bool {
+        if root.iter().all(|b| *b == 0) {
+            return false;
+        }
+        let mut ring = [0u8; 32 * RECENT_ROOTS as usize];
+        self.recent.copy_into_slice(&mut ring);
+        ring.chunks_exact(32).any(|r| r == root)
     }
 
     /// Insert one or two leaves at `next`, `next + 1`. Returns the first leaf's index, or None
@@ -130,6 +165,40 @@ mod tests {
             one_by_one.insert(&env, &h, core::slice::from_ref(l)).unwrap();
         }
         assert_eq!(one_by_one, t);
+    }
+
+    fn word(env: &Env, x: &U256) -> [u8; 32] {
+        let mut w = [0u8; 32];
+        x.to_be_bytes().copy_into_slice(&mut w);
+        w
+    }
+
+    #[test]
+    fn keeps_exactly_the_recent_roots() {
+        let env = Env::default();
+        env.cost_estimate().budget().reset_unlimited();
+        let h = Poseidon::new(&env);
+        let mut t = Tree::empty(&env);
+        assert_eq!(t.recent.len(), 32 * RECENT_ROOTS);
+        let empty = word(&env, &t.root);
+        assert!(t.knows_root(&empty));
+        assert!(!t.knows_root(&[0u8; 32]));
+        let mut roots = std::vec![empty];
+        for i in 0..RECENT_ROOTS + 3 {
+            t.insert(&env, &h, &[U256::from_u32(&env, 5000 + i)]).unwrap();
+            t.remember_root();
+            roots.push(word(&env, &t.root));
+            assert_eq!(t.recent.len(), 32 * RECENT_ROOTS);
+            let n = roots.len();
+            // the current root and the RECENT_ROOTS - 1 before it, and nothing older
+            for (k, r) in roots.iter().enumerate() {
+                assert_eq!(t.knows_root(r), k + (RECENT_ROOTS as usize) >= n, "root {k} of {n}");
+            }
+        }
+        assert!(!t.knows_root(&[0u8; 32]));
+        let mut other = roots[roots.len() - 1];
+        other[31] ^= 1;
+        assert!(!t.knows_root(&other));
     }
 
     #[test]
