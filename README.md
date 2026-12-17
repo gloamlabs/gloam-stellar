@@ -200,6 +200,11 @@ move cannot land and the payment reads `spent`. Calling it again finds an earlie
 move instead of making a second one. This is the same step the EVM app and the SDK's
 sweep take before they treat a payment as received.
 
+On 17 December 2026 (UTC) a [testnet USDC run](testnet/vault/2026-12-17T23-24-57-943Z/manifest.json)
+secured a payment before cashing it out, and had a payer take a second payment back
+before it was secured. That payment read `spent`, the vault confirmed the secured
+note, and the run ended with an empty vault.
+
 ### Recovering sender change on testnet
 
 Both payment demos now write [a sealed change record](tools/client/src/change.ts)
