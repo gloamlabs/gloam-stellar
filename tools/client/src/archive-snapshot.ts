@@ -136,6 +136,11 @@ do {
   cursor = Buffer.from(next);
 } while (!cursor.equals(start));
 if (seen !== inventory.count) throw Error("Incomplete snapshot");
+// The current root lives inside the tree. Old journal roots can legitimately
+// age out of the 256-entry window and have no separate storage entries.
+if (!expectedRoot || (await capture(app.contract, "is_known_root", [
+  xdr.ScVal.scvBytes(expectedRoot),
+])) !== true) throw Error("Current journal root is missing from the vault");
 // Check every flag individually against the expected value for a settled row.
 // These calls are local to the rehearsal, avoiding an RPC per marker.
 const methods = new Map([

@@ -30,8 +30,8 @@ an atomic ledger export.
 
 1. Read the recorded XDR with the deployed vault and verifier code. Compare every
    history page, asset read and verifier readiness result with testnet simulation.
-   Check the expected true value for each reconstructed root, commitment and
-   spent marker. No live entry should require a write.
+   Verify the current root in the tree and each commitment and spent marker.
+   Older roots may have expired from the rolling window. No live entry should require a write.
 2. Delete one journal record locally. Exactly one page must fail. Then expire that
    record instead. The host must request one restoration and zero on a second pass.
 3. Advance the local ledger past the longest TTL. The recording host identifies

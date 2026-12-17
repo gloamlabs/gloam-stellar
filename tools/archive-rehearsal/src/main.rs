@@ -178,6 +178,13 @@ fn main() {
             && calls.iter().any(|c| c["method"] == "is_spent")
     );
     assert_eq!(calls.iter().filter(|c| c["method"] == "ready").count(), 4);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c["method"] == "is_known_root")
+            .count(),
+        1
+    );
     for call in calls {
         assert_eq!(run(&mut state, &info, call), 0);
     }
@@ -219,7 +226,12 @@ fn main() {
     let mut restored = 0;
     for call in calls {
         let n = run(&mut state, &info, call);
-        assert!(n > 0);
+        // The history pages have already restored Tree, including its rolling roots.
+        if call["method"] == "is_known_root" {
+            assert_eq!(n, 0, "root lookup should reuse the restored tree");
+        } else {
+            assert!(n > 0, "no entries restored for {}", call["method"]);
+        }
         println!("{} restored {n}", call["method"]);
         restored += n;
     }
