@@ -184,6 +184,27 @@ metadata. The demos use disposable accounts and a separate file per run.
 A proof failure or lost reply leaves the inputs locked. There is no automatic
 unlock, cross-device coordination or recovery of signing keys from this file.
 
+### Receiving: a payment is final once secured
+
+The payer makes the note it sends, so the payer knows that note's secret and can
+spend it too. A payment the recipient has only scanned is not yet the recipient's.
+The client reports each incoming payment with [`receivedPayments`](tools/client/src/secure.ts):
+`open` until secured, `secured` once moved, and `spent` if it was spent before it
+could be secured. Never count an `open` or `spent` payment as received.
+
+[`securePayment`](tools/client/src/secure.ts) moves the whole amount into a new note
+whose secret only the recipient's receive key can derive, with a zero-value change
+note, and seals that note back to the same key. It reports the payment final only
+once the vault's history shows that move. If the payer spends the note first, the
+move cannot land and the payment reads `spent`. Calling it again finds an earlier
+move instead of making a second one. This is the same step the EVM app and the SDK's
+sweep take before they treat a payment as received.
+
+On 17 December 2026 (UTC) a [testnet USDC run](testnet/vault/2026-12-17T23-24-57-943Z/manifest.json)
+secured a payment before cashing it out, and had a payer take a second payment back
+before it was secured. That payment read `spent`, the vault confirmed the secured
+note, and the run ended with an empty vault.
+
 ### Recovering sender change on testnet
 
 Both payment demos now write [a sealed change record](tools/client/src/change.ts)

@@ -9,7 +9,8 @@ import { Prover } from "./prover.ts";
 import { saveChange, recoverChange } from "./change.ts";
 import { reservePayment } from "./reservations.ts";
 import { makeNote } from "./note.ts";
-import { sealPayment, scanPayments } from "./memo.ts";
+import { sealPayment } from "./memo.ts";
+import { receivedPayments, securePayment } from "./secure.ts";
 import { Chain, TESTNET } from "./stellar.ts";
 import { Vault, addr, constructorArgs } from "./vault.ts";
 
@@ -26,6 +27,9 @@ const chain = new Chain(TESTNET);
 const payer = Keypair.random();
 const recipient = Keypair.random();
 const treasury = Keypair.random();
+// Sends the payee's securing moves and pays their fees: the proof names no sender, and a
+// separate account keeps the recipient's balance checks exact on XLM runs too.
+const relayer = Keypair.random();
 // The deployed verifiers have immutable code and pinned circuit blobs. Shield and unshield are
 // the phase-one verifiers (tools/testnet.sh). The private send's is for the memo-bound circuit 5
 // (fixtures/transfer_memo.pqc): deployed and loaded on 17 December by the two-input experiment's
@@ -43,7 +47,7 @@ const token = symbol === "USDC" ? new Asset("USDC", "GBBD47IF6LWK7P7MDEVSCWR7DPU
 const asset = token.contractId(TESTNET.passphrase);
 const manifest: Record<string, unknown> = {
   network: "testnet", status: "running", asset, symbol, verifiers,
-  payer: payer.publicKey(), recipient: recipient.publicKey(), treasury: treasury.publicKey(),
+  payer: payer.publicKey(), recipient: recipient.publicKey(), treasury: treasury.publicKey(), relayer: relayer.publicKey(),
   keys: "Generated for this run, never persisted; do not deposit into this prototype.",
 };
 const save = async () => {
@@ -55,7 +59,7 @@ chain.onRecord = async (r) => {
   await save();
 };
 try {
-  for (const k of [payer, recipient, treasury]) await chain.fund(k.publicKey());
+  for (const k of [payer, recipient, treasury, relayer]) await chain.fund(k.publicKey());
   if (symbol === "USDC") {
     for (const [name, k] of [["payer", payer], ["recipient", recipient], ["treasury", treasury]] as const) {
       await chain.send(`trustline-${name}`, k, Operation.changeTrust({ asset: token, limit: "10" }), { classic: true });
@@ -111,31 +115,65 @@ try {
   const restored = await recoverChange(out, vault, senderKey, payer.publicKey(), after);
   assert.ok(restored.state === "matched" && restored.memoMatches && restored.change);
   assert.equal(restored.change.commitment, change.commitment);
-  const received = await scanPayments(vault, receiveKey, after);
-  const found = received.find((n) => n.commitment === payment.commitment);
-  assert.ok(found && found.index !== undefined, "Recipient opens the indexed encrypted payment");
+  // A received payment is not final: the payer made the note and can still spend it. The
+  // recipient secures it first, moving it into a note only its receive key can spend.
+  const incoming = (await receivedPayments(vault, receiveKey, after)).find((r) => r.note.commitment === payment.commitment);
+  assert.ok(incoming && incoming.state === "open", "Recipient sees the payment as open, not yet final");
+  const secured = await securePayment({ vault, key: receiveKey, sender: relayer, prover, payment: incoming.note, snapshot: after });
+  assert.ok(secured.status === "secured" && !secured.already, "Recipient secures the payment");
+  const settled = await vault.history();
+  assert.equal(settled.tree.root(), await vault.root(payer.publicKey()));
+  assert.equal(await vault.isSpent(payer.publicKey(), payment.nullifier), true, "The payer's copy of the note is spent");
+  const view = await receivedPayments(vault, receiveKey, settled);
+  assert.ok(view.length === 1 && view[0]!.state === "secured" && view[0]!.secured?.commitment === secured.note.commitment);
+
+  // A second payment, which the payer takes back before the recipient secures it.
+  const second = `${out}/second`;
+  await mkdir(second);
+  const plan2 = reservePayment(out + "/notes.local.sqlite", settled, { asset, amount: 1_000_000n, notes: [restored.change] });
+  assert.ok(plan2.kind === "single" && plan2.change?.amount === 3_000_000n);
+  const memo2 = await sealPayment(plan2.payment, vault.id, receiveKey.tag);
+  await saveChange(second, vault, plan2, memo2, senderKey);
+  const [{ note: input2, path: path2 }] = plan2.inputs;
+  await vault.transfer("private-send-2", payer, await prover.transfer({ root: plan2.root, input: input2, path: path2, payment: plan2.payment, change: plan2.changeOutput, memo: memo2 }), memo2);
+  const sent2 = await vault.history();
+  const open2 = (await receivedPayments(vault, receiveKey, sent2)).find((r) => r.note.commitment === plan2.payment.commitment);
+  assert.ok(open2 && open2.state === "open");
+  const payerBefore = await tokenBalance(payer.publicKey());
+  const takeBack = await prover.unshield({ root: sent2.tree.root(), note: plan2.payment, path: sent2.tree.path(open2.note.index), recipient: payer.publicKey() });
+  await vault.unshield("payer-takes-back", payer, takeBack, asset, payer.publicKey());
+  if (symbol === "USDC") assert.equal(await tokenBalance(payer.publicKey()) - payerBefore, 995_000n, "The payer took the payment back");
+  const lost = await securePayment({ vault, key: receiveKey, sender: relayer, prover, payment: open2.note });
+  assert.deepEqual(lost, { status: "spent" }, "A payment taken back is reported spent, not received");
+  const end = await vault.history();
+  tree = end.tree;
+  const states = (await receivedPayments(vault, receiveKey, end)).map((r) => r.state);
+  assert.deepEqual(states, ["secured", "spent"]);
+
+  // Cash out what the recipient holds: the secured note, never the payer-made one.
   const recipientBefore = await tokenBalance(recipient.publicKey());
   const treasuryBefore = await tokenBalance(treasury.publicKey());
-  const cash = await prover.unshield({ root: tree.root(), note: found, path: tree.path(found.index), recipient: recipient.publicKey() });
-  // Payer covers fees; proof binds the distinct recipient.
+  const cash = await prover.unshield({ root: tree.root(), note: secured.note, path: tree.path(secured.note.index), recipient: recipient.publicKey() });
   await vault.unshield("cash-out", payer, cash, asset, recipient.publicKey());
   assert.equal(await tokenBalance(recipient.publicKey()) - recipientBefore, 5_970_000n);
-  assert.equal(await vault.isSpent(payer.publicKey(), payment.nullifier), true);
-  await vault.collectFees("collect-fees", payer, asset);
-  assert.equal(await tokenBalance(treasury.publicKey()) - treasuryBefore, 30_000n);
-  // Cash out change too, leaving no test notes stranded when these keys are discarded.
-  const changeProof = await prover.unshield({ root: tree.root(), note: restored.change, path: tree.path(restored.change.index), recipient: recipient.publicKey() });
+  // Cash out the payer's remaining change too, leaving no test notes stranded when these keys are discarded.
+  const restored2 = await recoverChange(second, vault, senderKey, payer.publicKey(), end);
+  assert.ok(restored2.state === "matched" && restored2.change && restored2.change.amount === 3_000_000n);
+  const changeProof = await prover.unshield({ root: tree.root(), note: restored2.change, path: tree.path(restored2.change.index), recipient: recipient.publicKey() });
   await vault.unshield("cash-out-change", payer, changeProof, asset, recipient.publicKey());
-  await vault.collectFees("collect-change-fees", payer, asset);
+  await vault.collectFees("collect-fees", payer, asset);
+  // One collection takes the 0.5% of all three cash outs (6, 1 and 3 test units), the payer's included.
+  assert.equal(await tokenBalance(treasury.publicKey()) - treasuryBefore, 50_000n);
   assert.equal(await tokenBalance(vault.id), 0n);
   const state = await vault.asset(payer.publicKey(), asset);
   assert.equal(state.deposited, 0n);
   assert.equal(state.feesOwed, 0n);
-  const final = await recoverChange(out, vault, senderKey, payer.publicKey());
+  const final = await recoverChange(second, vault, senderKey, payer.publicKey());
   assert.ok(final.state === "matched" && final.status === "spent" && final.change === null);
   manifest.change_recovery = "decrypted, matched, cashed out and excluded on rescan";
+  manifest.receive_finality = "payment secured into a payee-only note before cash out; a payment the payer took back reads spent";
   manifest.status = "complete";
-  manifest.checks = ["event tree equals on-chain root", "encrypted recipient memo opens", "nullifiers spent", "0.5% cash-out fee", "recipient and treasury balances", "vault emptied"];
+  manifest.checks = ["event tree equals on-chain root", "encrypted recipient memo opens", "payment open until secured", "secured note only the recipient can spend", "payment taken back by its payer reads spent", "nullifiers spent", "0.5% cash-out fee", "recipient and treasury balances", "vault emptied"];
   await save();
   console.log(`Complete: ${out}`);
 } catch (error) {

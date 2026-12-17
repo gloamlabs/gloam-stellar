@@ -48,7 +48,8 @@ test("combined payment and encrypted memo can span RPC pages", async () => {
   assert.deepEqual([...h.spent], [4n, 5n, 6n]);
   assert.deepEqual(h.events.map(e => e.kind), ["shield", "shield", "combined"]);
   const v = new Vault(new Chain(), vault, 10);
-  assert.deepEqual(await scanPayments(v, key, h), [{ ...payment, index: 2 }]);
+  // A payer-made payment, unspent: open, not secured (secure.ts).
+  assert.deepEqual(await scanPayments(v, key, h), [{ ...payment, index: 2, spent: false, secured: false }]);
   await assert.rejects(scanPayments(v, key, { ...h, vault: asset }), /different vault/);
   await assert.rejects(replay([a, b, c, { ...d, txHash: "other" }]), /Unmatched/);
 });
