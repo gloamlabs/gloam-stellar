@@ -72,12 +72,18 @@ const UNSHIELD_PARTS: [&[u8; 64]; 2] = [
     b"2af8ac1822d0d8e15028abd9c0de272c8c0f2a04865abe7c3a5a499a6c757474",
     b"2da177d2071bb4a634305d5c74d0d24de23721d492089ee1eeb196e90c922da8",
 ];
+/// circuits/result.json, blob_part_keccak256.
+const TRANSFER_MEMO_PARTS: [&[u8; 64]; 2] = [
+    b"c3b8fac64bd49ccb0a1cd58c7a3828ff4a9e6576ccccec1c008f873162a5080b",
+    b"d0e24631dc298c6fd115b116331893e6e8e1ced39605d83617bf1567c5ee756b",
+];
 
 pub fn part_digests(c: Circuit) -> &'static [&'static [u8; 64]] {
     match c {
         Circuit::Shield => &SHIELD_PARTS,
         Circuit::Transfer => &TRANSFER_PARTS,
         Circuit::Unshield => &UNSHIELD_PARTS,
+        Circuit::TransferMemo => &TRANSFER_MEMO_PARTS,
     }
 }
 

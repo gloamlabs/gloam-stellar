@@ -13,6 +13,9 @@ pub enum Circuit {
     Shield,
     Transfer,
     Unshield,
+    /// The Stellar vault's private send: the transfer statement plus the payment message's
+    /// word as a fifth public input (circuits/transfer_memo.circom).
+    TransferMemo,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +76,7 @@ impl Circuit {
             Circuit::Shield => 1,
             Circuit::Transfer => 2,
             Circuit::Unshield => 3,
+            Circuit::TransferMemo => 5,
         }
     }
     pub fn from_id(id: u32) -> Option<Circuit> {
@@ -80,6 +84,7 @@ impl Circuit {
             1 => Some(Circuit::Shield),
             2 => Some(Circuit::Transfer),
             3 => Some(Circuit::Unshield),
+            5 => Some(Circuit::TransferMemo),
             _ => None,
         }
     }
@@ -88,6 +93,7 @@ impl Circuit {
             Circuit::Shield => Params { mu: 9, nu: 9, log_m: 2, log_k: 7, t: 86, log_n: 13, grind: 20, n_pub: 3 },
             Circuit::Transfer => Params { mu: 13, nu: 13, log_m: 5, log_k: 8, t: 85, log_n: 14, grind: 20, n_pub: 4 },
             Circuit::Unshield => Params { mu: 13, nu: 13, log_m: 5, log_k: 8, t: 85, log_n: 14, grind: 20, n_pub: 5 },
+            Circuit::TransferMemo => Params { mu: 13, nu: 13, log_m: 5, log_k: 8, t: 85, log_n: 14, grind: 20, n_pub: 5 },
         }
     }
     /// Keccak of the circuit blob (packages/pq-prover/artifacts/digests.txt, the same value as
@@ -97,6 +103,8 @@ impl Circuit {
             Circuit::Shield => hex32(b"92504eb73b56dade906b2bc961ecffb2bc615d2a959f386001a8aadee770e217"),
             Circuit::Transfer => hex32(b"07b1e92ba8e16ddc12847601879e27e890366db6183d189044fd8189f880103f"),
             Circuit::Unshield => hex32(b"a17d4bb3ba1fc736adb9a4203d263c3ccb23e2b1d764d3b5e85a6afeffe0b2ea"),
+            // circuits/result.json, blob_keccak256
+            Circuit::TransferMemo => hex32(b"d28b3ef13851b4f02db4f911b9b381fd5a15bb0ada564659cd800886d9d16eac"),
         }
     }
     /// The blob's size in bytes (fixes how many storage entries it takes).
@@ -105,6 +113,7 @@ impl Circuit {
             Circuit::Shield => 54_464,
             Circuit::Transfer => 100_672,
             Circuit::Unshield => 103_168,
+            Circuit::TransferMemo => 100_704,
         }
     }
 }
