@@ -10,14 +10,14 @@ import { fileURLToPath } from 'node:url';
 import { Asset, Keypair, Operation, scValToNative } from '@stellar/stellar-sdk';
 import { generateReceiveKey } from '@gloamtrade/sdk';
 import { loadProverFiles } from './artifacts.ts';
-import { fromWord } from './field.ts';
-import { planPayment, twoInputWitness } from './payment.ts';
+import { reservePayment } from './reservations.ts';
+import { twoInputWitness } from './payment.ts';
 import { makeNote } from './note.ts';
 import { saveReceipt } from './receipt.ts';
 import { Prover } from './prover.ts';
 import { scanPayments, sealPayment } from './memo.ts';
 import { Chain, TESTNET } from './stellar.ts';
-import { Vault, addr, bytes, constructorArgs, u32, word, type TreeEvent } from './vault.ts';
+import { Vault, addr, bytes, constructorArgs, u32, word } from './vault.ts';
 
 const symbol = (process.argv[3] ?? 'xlm').toUpperCase();
 const direct = process.argv.includes('--direct');
@@ -53,35 +53,6 @@ chain.onRecord = async r => {
   await save();
 };
 
-// The ordinary scanner stays on its deployed event schema. This experiment also
-// understands Combined, and uses the same memo scanner through the overridden tree.
-class CombinedVault extends Vault {
-  override async treeEvents(): Promise<TreeEvent[]> {
-    const out: TreeEvent[] = [];
-    let cursor: string | undefined;
-    for (;;) {
-      const page = await this.chain.server.getEvents({
-        filters: [{ type: 'contract', contractIds: [this.id] }],
-        ...(cursor ? { cursor } : { startLedger: this.fromLedger }), limit: 200,
-      });
-      for (const e of page.events) {
-        const name = scValToNative(e.topic[0]!);
-        if (!['shielded', 'transferred', 'combined'].includes(name)) continue;
-        const d = scValToNative(e.value) as Record<string, unknown>;
-        const field = (k: string) => fromWord(Uint8Array.from(d[k] as Buffer));
-        const leaves = name === 'shielded'
-          ? [fromWord(Uint8Array.from(scValToNative(e.topic[1]!) as Buffer))]
-          : [field('payment'), field('change')];
-        out.push({ index: Number(d.index), leaves, root: field('root'), ledger: e.ledger, kind: name === 'shielded' ? 'shield' : 'transfer' });
-      }
-      if (page.events.length < 200) break;
-      if (!page.cursor || page.cursor === cursor) throw new Error('Event cursor did not advance.');
-      cursor = page.cursor;
-    }
-    return out.sort((a, b) => a.index - b.index);
-  }
-}
-
 try {
   const built = join(experiment, 'build/soroban/target/wasm32v1-none/release');
   // Check artifacts before funding any accounts.
@@ -115,15 +86,16 @@ try {
   ]);
   Object.assign(manifest, { vault: deployed.id, verifier: verifier.id, verifier_code_hash: verifierCode.toString('hex'), vault_code_hash: vaultCode.toString('hex') });
   await save();
-  const vault = new CombinedVault(chain, deployed.id, deployed.record.ledger);
+  const vault = new Vault(chain, deployed.id, deployed.record.ledger);
   const prover = new Prover(await loadProverFiles());
   const inputs = [makeNote(4n * unit, asset), makeNote(3n * unit, asset)];
   for (const [i, n] of inputs.entries()) await vault.shield(`shield-input-${i}`, payer, asset, n.amount, await prover.shield(n));
-  let tree = await vault.tree();
+  const initial = await vault.history();
+  let tree = initial.tree;
   assert.equal(tree.root(), await vault.root(payer.publicKey()));
-  const plan = planPayment({
-    tree, asset, amount: 6n * unit, notes: inputs.map((n, index) => ({ ...n, index })),
-    unavailable: new Set(), allowTwo: true,
+  const plan = reservePayment(output + "/notes.local.sqlite", initial, {
+    asset, amount: 6n * unit, notes: inputs.map((n, index) => ({ ...n, index })),
+    allowTwo: true,
   });
   assert.equal(plan.kind, 'pair');
   const { payment, change } = plan;
@@ -162,12 +134,14 @@ try {
     });
     assert.ok(await chain.simulateError(payer.publicKey(), vault.id, 'settle2', settlement), 'Consumed receipt must fail');
   }
-  tree = await vault.tree();
+  const after = await vault.history();
+  tree = after.tree;
+  for (const { note } of plan.inputs) assert.ok(after.spent.has(note.nullifier));
   assert.equal(tree.size, 4);
   assert.equal(tree.root(), await vault.root(payer.publicKey()));
   for (const n of inputs) assert.equal(await vault.isSpent(payer.publicKey(), n.nullifier), true);
   assert.ok(await chain.simulateError(payer.publicKey(), vault.id, 'transfer2', args), 'Replay must fail');
-  const received = await scanPayments(vault, receiveKey);
+  const received = await scanPayments(vault, receiveKey, after);
   assert.equal(received.find(n => n.commitment === payment.commitment)?.index, 2);
   const balance = async (who: string) => BigInt(scValToNative(await chain.read(payer.publicKey(), asset, 'balance', [addr(who)])));
   const before = await balance(recipient.publicKey());

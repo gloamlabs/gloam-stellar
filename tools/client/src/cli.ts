@@ -6,7 +6,7 @@ import { Asset, Keypair, Operation, scValToNative } from "@stellar/stellar-sdk";
 import { generateReceiveKey } from "@gloamtrade/sdk";
 import { loadProverFiles } from "./artifacts.ts";
 import { Prover } from "./prover.ts";
-import { planPayment } from "./payment.ts";
+import { reservePayment } from "./reservations.ts";
 import { makeNote } from "./note.ts";
 import { sealPayment, scanPayments } from "./memo.ts";
 import { Chain, TESTNET } from "./stellar.ts";
@@ -75,13 +75,14 @@ try {
   const tokenBalance = async (account: string) => BigInt(scValToNative(await chain.read(payer.publicKey(), asset, "balance", [addr(account)])));
   const note = makeNote(10_000_000n, asset);
   await vault.shield("shield", payer, asset, note.amount, await prover.shield(note));
-  let tree = await vault.tree();
+  const initial = await vault.history();
+  let tree = initial.tree;
   assert.equal(tree.leaf(0), note.commitment);
   assert.equal(tree.root(), await vault.root(payer.publicKey()));
 
   const receiveKey = await generateReceiveKey({ postQuantum: true });
-  const plan = planPayment({
-    tree, asset, amount: 6_000_000n, notes: [{ ...note, index: 0 }], unavailable: new Set(),
+  const plan = reservePayment(out + "/notes.local.sqlite", initial, {
+    asset, amount: 6_000_000n, notes: [{ ...note, index: 0 }],
   });
   assert.equal(plan.kind, "single");
   const { payment, change } = plan;
@@ -92,10 +93,12 @@ try {
   assert.equal(plan.root, await vault.root(payer.publicKey()));
   assert.equal(await vault.isSpent(payer.publicKey(), input.nullifier), false);
   await vault.transfer("private-send", payer, send, memo);
-  tree = await vault.tree();
+  const after = await vault.history();
+  tree = after.tree;
+  for (const { note } of plan.inputs) assert.ok(after.spent.has(note.nullifier));
   assert.equal(tree.root(), await vault.root(payer.publicKey()));
   assert.equal(await vault.isSpent(payer.publicKey(), note.nullifier), true);
-  const received = await scanPayments(vault, receiveKey);
+  const received = await scanPayments(vault, receiveKey, after);
   const found = received.find((n) => n.commitment === payment.commitment);
   assert.ok(found && found.index !== undefined, "Recipient opens the indexed encrypted payment");
   const recipientBefore = await tokenBalance(recipient.publicKey());

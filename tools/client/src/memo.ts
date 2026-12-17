@@ -3,9 +3,8 @@
 // PaymentMemo event next to the payment's commitment. The payee scans those events, opens the
 // ones sealed to it, and keeps a note only if it opens to exactly the commitment named.
 import { openSealedTicket, sealToReceiveTag, type ReceiveKey } from "@gloamtrade/sdk";
-import { scValToNative } from "@stellar/stellar-sdk";
 import { makeNote, type Note } from "./note.ts";
-import { fromWord } from "./field.ts";
+import type { History } from "./history.ts";
 import type { Vault } from "./vault.ts";
 
 /** What the payee needs to spend the note. Stellar's format for now; the app may change it. */
@@ -39,29 +38,15 @@ export async function openPayment(memo: Uint8Array, commitment: bigint, vault: s
   }
 }
 
-/** Every PaymentMemo the vault emitted that opens with `key`, as notes (index from the tree). */
-export async function scanPayments(v: Vault, key: ReceiveKey): Promise<Note[]> {
+/** Return incoming notes, including spent ones. The planner filters spends from this same snapshot. */
+export async function scanPayments(v: Vault, key: ReceiveKey, snapshot?: History): Promise<Note[]> {
+  const history = snapshot ?? await v.history();
+  if (history.vault !== v.id || history.passphrase !== v.chain.net.passphrase)
+    throw new Error("Payment history belongs to a different vault or network.");
   const found: Note[] = [];
-  const tree = await v.tree();
-  let cursor: string | undefined;
-  for (;;) {
-    const page = await v.chain.server.getEvents({
-      filters: [{ type: "contract", contractIds: [v.id] }],
-      ...(cursor ? { cursor } : { startLedger: v.fromLedger }), limit: 200,
-    });
-    for (const e of page.events) {
-      if (scValToNative(e.topic[0]!) !== "payment_memo") continue;
-      const commitment = fromWord(Uint8Array.from(scValToNative(e.topic[1]!) as Buffer));
-      const data = scValToNative(e.value) as { memo: Buffer } | Buffer;
-      const memo = Uint8Array.from(Buffer.isBuffer(data) ? data : data.memo);
-      const note = await openPayment(memo, commitment, v.id, key);
-      if (!note) continue;
-      for (let i = 0; i < tree.size; i++) if (tree.leaf(i) === commitment) note.index = i;
-      if (note.index !== undefined) found.push(note);
-    }
-    if (page.events.length < 200) break;
-    if (!page.cursor || page.cursor === cursor) throw new Error("Payment event cursor did not advance.");
-    cursor = page.cursor;
+  for (const { commitment, index, memo } of history.memos) {
+    const note = await openPayment(memo, commitment, v.id, key);
+    if (note && history.tree.leaf(index) === commitment) found.push({ ...note, index });
   }
   return found;
 }

@@ -113,6 +113,19 @@ The caller must supply current spent and reserved state, reserve the selected
 notes and recheck the root and nullifiers before submission. Planning alone
 does not reserve funds or reconcile a lost transaction response.
 
+Both testnet commands use [one history reader](tools/client/src/history.ts)
+for commitments, encrypted messages and spent nullifiers. The reader requires
+events from deployment and checks each reconstructed root. The commands
+compare the final root and selected inputs against the contract before sending.
+
+The [Node reservation helper](tools/client/src/reservations.ts) locks one or
+two inputs together in a local SQLite transaction before proving. Reuse the
+same private `notes.local.sqlite` file for a given wallet across restarts.
+It stores hashed input identifiers and their state. Treat it as private
+metadata. The demos use disposable accounts and a separate file per run.
+A proof failure or lost reply leaves the inputs locked. There is no automatic
+unlock, cross-device coordination or recovery of signing keys from this file.
+
 On 17 December 2026 the planner completed a [single-note XLM run](testnet/vault/2026-12-17T07-53-26-358Z/summary.json)
 and a [two-note USDC run](experiments/two-input/testnet/2026-12-17T07-52-15-966Z/summary.json)
 on Stellar testnet. Both runs checked the recipient memo, cashed out both outputs

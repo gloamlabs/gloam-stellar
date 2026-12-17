@@ -6,7 +6,8 @@ import { createHash } from "node:crypto";
 import { keccak256 } from "./keccak.ts";
 import type { Chain, Sent } from "./stellar.ts";
 import { fromWord, toWord } from "./field.ts";
-import { NoteTree } from "./tree.ts";
+import type { NoteTree } from "./tree.ts";
+import { readHistory, type TreeEvent } from "./history.ts";
 import type { Proof } from "./prover.ts";
 
 /** Largest staged part (one ledger entry holds at most 64 KiB). */
@@ -60,7 +61,7 @@ function changeVal(c: Change): xdr.ScVal {
 
 // ───────────────────────────────────────────────────────────── the client
 
-export type TreeEvent = { index: number; leaves: bigint[]; root: bigint; ledger: number; kind: "shield" | "transfer" };
+export type { TreeEvent } from "./history.ts";
 
 export class Vault {
   readonly chain: Chain;
@@ -173,43 +174,16 @@ export class Vault {
     return fromWord(Uint8Array.from(native(await this.call(source, "address_input", [addr(a)])) as Buffer));
   }
 
-  // the tree
-
-  /** Every note the vault holds, in order, from its Shielded and Transferred events. */
-  async treeEvents(): Promise<TreeEvent[]> {
-    const out: TreeEvent[] = [];
-    let cursor: string | undefined;
-    for (;;) {
-      const req = cursor
-        ? { filters: [{ type: "contract" as const, contractIds: [this.id] }], cursor, limit: 200 }
-        : { filters: [{ type: "contract" as const, contractIds: [this.id] }], startLedger: this.fromLedger, limit: 200 };
-      const page = await this.chain.server.getEvents(req);
-      for (const e of page.events) {
-        const name = native(e.topic[0]!);
-        if (name !== "shielded" && name !== "transferred") continue;
-        const d = native(e.value) as Record<string, unknown>;
-        const w = (k: string) => fromWord(Uint8Array.from(d[k] as Buffer));
-        if (name === "shielded") {
-          out.push({ kind: "shield", index: Number(d.index), leaves: [fromWord(Uint8Array.from(native(e.topic[1]!) as Buffer))], root: w("root"), ledger: e.ledger });
-        } else {
-          out.push({ kind: "transfer", index: Number(d.index), leaves: [w("payment"), w("change")], root: w("root"), ledger: e.ledger });
-        }
-      }
-      if (page.events.length < 200) break;
-      if (!page.cursor || page.cursor === cursor) throw new Error("Tree event cursor did not advance.");
-      cursor = page.cursor;
-    }
-    return out.sort((a, b) => a.index - b.index);
+  history() {
+    return readHistory(this.chain.server, this.id, this.chain.net.passphrase, this.fromLedger);
   }
 
-  /** The note tree as the vault holds it, checked root by root against the events. */
+  async treeEvents(): Promise<TreeEvent[]> {
+    return (await this.history()).events;
+  }
+
   async tree(): Promise<NoteTree> {
-    const t = new NoteTree();
-    for (const ev of await this.treeEvents()) {
-      ev.leaves.forEach((l, i) => t.insertAt(ev.index + i, l));
-      if (t.root() !== ev.root) throw new Error(`The tree from events does not reach the vault's root after leaf ${ev.index}.`);
-    }
-    return t;
+    return (await this.history()).tree;
   }
 }
 

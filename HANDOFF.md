@@ -88,3 +88,17 @@ path was exercised locally with a failed disk write and a dropped network reply.
 No new live transfers were needed for these checks. Typecheck and 19 client
 tests passed. The next task is durable note reservations and event reconciliation
 for uncertain outcomes beyond RPC retention. Do not auto-retry on a missing hash.
+
+## 17 December 2026, testnet history and local reservations
+
+The two CLIs now share a reader for ordinary and combined payments, spends
+and memo events. Replayed the 07:52 USDC and 07:53 XLM runs against testnet
+without broadcasting. Both roots and all seven spent nullifiers matched the
+contracts. Each history had one memo. The Node planner wrapper reserves inputs
+before proving when using the same local SQLite file. Typecheck and 23 client
+tests passed, including a memo across pages and reopening the reservation file.
+
+Next, handle interrupted payments with a durable encrypted wallet and a safe
+release path for conclusively failed submissions. Never infer payment success
+from a spent input alone. The current full replay requires deployment history.
+The CLI is separate from browser and mobile integration. No changes to contracts.
