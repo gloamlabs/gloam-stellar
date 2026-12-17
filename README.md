@@ -126,6 +126,26 @@ metadata. The demos use disposable accounts and a separate file per run.
 A proof failure or lost reply leaves the inputs locked. There is no automatic
 unlock, cross-device coordination or recovery of signing keys from this file.
 
+### Recovering sender change on testnet
+
+Both payment demos now write [a sealed change record](tools/client/src/change.ts)
+before staging a payment proof. The record is encrypted for the sender's own
+Gloam receive key. Give each payment a distinct local directory. Never upload
+the file, private keys or note data with the public transaction summaries.
+
+Use `recoverChange` with the same sender key and vault to replay events. A match
+requires the ordered input nullifiers, both output commitments and a tree root
+checked against the vault. Check `memoMatches` separately before reporting
+delivery. A missing memo can coexist with real change. This method does not
+prove that a particular person decrypted the memo. A conflicting or unresolved
+spend never releases reservations. A spent change note or exact payment never
+returns an input for reuse.
+
+The commands reopen the encrypted file and use the restored note for cash-out.
+They deliberately discard the demo keys at process exit. Restart recovery in an
+app still needs a durable, user-controlled receive key, the sealed record and
+retained vault history. This is not a general wallet backup.
+
 On 17 December 2026 the planner completed a [single-note XLM run](testnet/vault/2026-12-17T07-53-26-358Z/summary.json)
 and a [two-note USDC run](experiments/two-input/testnet/2026-12-17T07-52-15-966Z/summary.json)
 on Stellar testnet. Both runs checked the recipient memo, cashed out both outputs

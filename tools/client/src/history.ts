@@ -2,7 +2,7 @@ import { scValToNative, type rpc } from "@stellar/stellar-sdk";
 import { fromWord, isField } from "./field.ts";
 import { NoteTree } from "./tree.ts";
 
-export type TreeEvent = { index: number; leaves: bigint[]; root: bigint; ledger: number; kind: "shield" | "transfer" | "combined" };
+export type TreeEvent = { index: number; leaves: bigint[]; nullifiers: bigint[]; root: bigint; ledger: number; kind: "shield" | "transfer" | "combined" };
 type Memo = { commitment: bigint; index: number; memo: Uint8Array };
 export type History = {
   vault: string;
@@ -64,14 +64,14 @@ export async function readHistory(
       const root = field(d.root);
       const kind = name === "shielded" ? "shield" : name === "combined" ? "combined" : "transfer";
       const leaves = kind === "shield" ? [subject] : [field(d.payment), field(d.change)];
+      const nullifiers = kind === "shield" ? [] : kind === "combined" ? [subject, field(d.nullifier1)] : [subject];
+      nullifiers.forEach(mark);
       if (kind !== "shield") {
-        mark(subject);
-        if (kind === "combined") mark(field(d.nullifier1));
         outputs.set(e.txHash + ":" + leaves[0], index);
       }
       leaves.forEach((leaf, i) => tree.insertAt(index + i, leaf));
       if (tree.root() !== root) throw new Error("Vault event root mismatch at leaf " + index);
-      events.push({ kind, index, leaves, root, ledger: e.ledger });
+      events.push({ kind, index, leaves, nullifiers, root, ledger: e.ledger });
     }
     if (page.events.length < 200) break;
     if (!page.cursor || cursors.has(page.cursor)) throw new Error("Vault event cursor did not advance.");

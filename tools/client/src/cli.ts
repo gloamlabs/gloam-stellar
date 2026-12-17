@@ -6,6 +6,7 @@ import { Asset, Keypair, Operation, scValToNative } from "@stellar/stellar-sdk";
 import { generateReceiveKey } from "@gloamtrade/sdk";
 import { loadProverFiles } from "./artifacts.ts";
 import { Prover } from "./prover.ts";
+import { saveChange, recoverChange } from "./change.ts";
 import { reservePayment } from "./reservations.ts";
 import { makeNote } from "./note.ts";
 import { sealPayment, scanPayments } from "./memo.ts";
@@ -89,6 +90,8 @@ try {
   assert.ok(change && change.amount === 4_000_000n);
   const [{ note: input, path }] = plan.inputs;
   const memo = await sealPayment(payment, vault.id, receiveKey.tag);
+  const senderKey = await generateReceiveKey({ postQuantum: true });
+  await saveChange(out, vault, plan, memo, senderKey);
   const send = await prover.transfer({ root: plan.root, input, path, payment, change: plan.changeOutput });
   assert.equal(plan.root, await vault.root(payer.publicKey()));
   assert.equal(await vault.isSpent(payer.publicKey(), input.nullifier), false);
@@ -98,6 +101,9 @@ try {
   for (const { note } of plan.inputs) assert.ok(after.spent.has(note.nullifier));
   assert.equal(tree.root(), await vault.root(payer.publicKey()));
   assert.equal(await vault.isSpent(payer.publicKey(), note.nullifier), true);
+  const restored = await recoverChange(out, vault, senderKey, payer.publicKey(), after);
+  assert.ok(restored.state === "matched" && restored.memoMatches && restored.change);
+  assert.equal(restored.change.commitment, change.commitment);
   const received = await scanPayments(vault, receiveKey, after);
   const found = received.find((n) => n.commitment === payment.commitment);
   assert.ok(found && found.index !== undefined, "Recipient opens the indexed encrypted payment");
@@ -111,13 +117,16 @@ try {
   await vault.collectFees("collect-fees", payer, asset);
   assert.equal(await tokenBalance(treasury.publicKey()) - treasuryBefore, 30_000n);
   // Cash out change too, leaving no test notes stranded when these keys are discarded.
-  const changeProof = await prover.unshield({ root: tree.root(), note: change, path: tree.path(2), recipient: recipient.publicKey() });
+  const changeProof = await prover.unshield({ root: tree.root(), note: restored.change, path: tree.path(restored.change.index), recipient: recipient.publicKey() });
   await vault.unshield("cash-out-change", payer, changeProof, asset, recipient.publicKey());
   await vault.collectFees("collect-change-fees", payer, asset);
   assert.equal(await tokenBalance(vault.id), 0n);
   const state = await vault.asset(payer.publicKey(), asset);
   assert.equal(state.deposited, 0n);
   assert.equal(state.feesOwed, 0n);
+  const final = await recoverChange(out, vault, senderKey, payer.publicKey());
+  assert.ok(final.state === "matched" && final.status === "spent" && final.change === null);
+  manifest.change_recovery = "decrypted, matched, cashed out and excluded on rescan";
   manifest.status = "complete";
   manifest.checks = ["event tree equals on-chain root", "encrypted recipient memo opens", "nullifiers spent", "0.5% cash-out fee", "recipient and treasury balances", "vault emptied"];
   await save();

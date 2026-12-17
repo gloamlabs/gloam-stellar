@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { Asset, Keypair, Operation, scValToNative } from '@stellar/stellar-sdk';
 import { generateReceiveKey } from '@gloamtrade/sdk';
 import { loadProverFiles } from './artifacts.ts';
+import { saveChange, recoverChange } from "./change.ts";
 import { reservePayment } from './reservations.ts';
 import { twoInputWitness } from './payment.ts';
 import { makeNote } from './note.ts';
@@ -113,6 +114,8 @@ try {
   manifest.proof_bytes = proof.length;
   const receiveKey = await generateReceiveKey({ postQuantum: true });
   const memo = await sealPayment(payment, vault.id, receiveKey.tag);
+  const senderKey = await generateReceiveKey({ postQuantum: true });
+  await saveChange(output, vault, plan, memo, senderKey);
   assert.equal(plan.root, await vault.root(payer.publicKey()));
   for (const { note } of plan.inputs) assert.equal(await vault.isSpent(payer.publicKey(), note.nullifier), false);
   const staged = await vault.stage('stage-combined-payment', payer, proof);
@@ -141,13 +144,17 @@ try {
   assert.equal(tree.root(), await vault.root(payer.publicKey()));
   for (const n of inputs) assert.equal(await vault.isSpent(payer.publicKey(), n.nullifier), true);
   assert.ok(await chain.simulateError(payer.publicKey(), vault.id, 'transfer2', args), 'Replay must fail');
+  const restored = await recoverChange(output, vault, senderKey, payer.publicKey(), after);
+  assert.ok(restored.state === "matched" && restored.memoMatches && restored.change);
+  assert.equal(restored.change.commitment, change.commitment);
   const received = await scanPayments(vault, receiveKey, after);
-  assert.equal(received.find(n => n.commitment === payment.commitment)?.index, 2);
+  const found = received.find(n => n.commitment === payment.commitment);
+  assert.ok(found && found.index === 2);
   const balance = async (who: string) => BigInt(scValToNative(await chain.read(payer.publicKey(), asset, 'balance', [addr(who)])));
   const before = await balance(recipient.publicKey());
   const feesBefore = await balance(treasury.publicKey());
-  for (const [i, n] of [payment, change].entries()) {
-    await vault.unshield(`cash-out-${i}`, payer, await prover.unshield({ root: tree.root(), note: n, path: tree.path(i + 2), recipient: recipient.publicKey() }), asset, recipient.publicKey());
+  for (const [i, n] of [found, restored.change].entries()) {
+    await vault.unshield(`cash-out-${i}`, payer, await prover.unshield({ root: tree.root(), note: n, path: tree.path(n.index!), recipient: recipient.publicKey() }), asset, recipient.publicKey());
   }
   await vault.collectFees('collect-fees', payer, asset);
   assert.equal(await balance(recipient.publicKey()) - before, 7n * unit * 995n / 1000n);
@@ -156,6 +163,9 @@ try {
   const state = await vault.asset(payer.publicKey(), asset);
   assert.equal(state.deposited, 0n);
   assert.equal(state.feesOwed, 0n);
+  const final = await recoverChange(output, vault, senderKey, payer.publicKey());
+  assert.ok(final.state === "matched" && final.status === "spent" && final.change === null);
+  manifest.change_recovery = "decrypted, matched, cashed out and excluded on rescan";
   manifest.status = 'complete';
   manifest.prepared_checks = direct ? [] : ['prepare spends neither input', 'prepare appends no output', 'altered memo refused', 'consumed receipt replay refused'];
   manifest.checks = ['two real deposits', 'both inputs spent atomically', 'event tree equals contract root', 'recipient decrypted memo', 'replay refused', 'both outputs cashed out', '0.5% fees collected', 'vault empty'];

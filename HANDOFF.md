@@ -102,3 +102,22 @@ Next, handle interrupted payments with a durable encrypted wallet and a safe
 release path for conclusively failed submissions. Never infer payment success
 from a spent input alone. The current full replay requires deployment history.
 The CLI is separate from browser and mobile integration. No changes to contracts.
+
+## 17 December 2026, sealed sender change on testnet
+
+Both testnet demos seal change to a separate sender receive key before staging.
+They reopen it, compare the ordered nullifiers and both commitments in the same
+vault event, verify the memo digest and root, then cash out the restored note.
+The final scan excludes spent change. Typecheck and 27 client tests passed.
+
+Fresh disposable runs completed with empty vaults:
+- Single XLM input in testnet/vault/2026-12-17T08-42-57-189Z/
+- Prepared USDC pair in experiments/two-input/testnet/2026-12-17T08-42-57-199Z/
+  The separate receipt checker confirmed settlement in ledger 6294691.
+
+The CLI does not retain its disposable receive keys across exit. For the app,
+use a recoverable wallet key and durable payment records, test interrupted
+submissions across restarts, add retained history and TTL monitoring, and
+connect wallet signing and proof generation on desktop and mobile testnet.
+Do not release a reservation just because a receipt or an event is missing.
+No production deployment or audit. Two inputs still require the experimental vault.
