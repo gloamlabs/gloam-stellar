@@ -6,6 +6,7 @@ import { Asset, Keypair, Operation, scValToNative } from "@stellar/stellar-sdk";
 import { generateReceiveKey } from "@gloamtrade/sdk";
 import { loadProverFiles } from "./artifacts.ts";
 import { Prover } from "./prover.ts";
+import { planPayment } from "./payment.ts";
 import { makeNote } from "./note.ts";
 import { sealPayment, scanPayments } from "./memo.ts";
 import { Chain, TESTNET } from "./stellar.ts";
@@ -79,10 +80,17 @@ try {
   assert.equal(tree.root(), await vault.root(payer.publicKey()));
 
   const receiveKey = await generateReceiveKey({ postQuantum: true });
-  const payment = makeNote(6_000_000n, asset);
-  const change = makeNote(4_000_000n, asset);
+  const plan = planPayment({
+    tree, asset, amount: 6_000_000n, notes: [{ ...note, index: 0 }], unavailable: new Set(),
+  });
+  assert.equal(plan.kind, "single");
+  const { payment, change } = plan;
+  assert.ok(change && change.amount === 4_000_000n);
+  const [{ note: input, path }] = plan.inputs;
   const memo = await sealPayment(payment, vault.id, receiveKey.tag);
-  const send = await prover.transfer({ root: tree.root(), input: note, path: tree.path(0), payment, change });
+  const send = await prover.transfer({ root: plan.root, input, path, payment, change: plan.changeOutput });
+  assert.equal(plan.root, await vault.root(payer.publicKey()));
+  assert.equal(await vault.isSpent(payer.publicKey(), input.nullifier), false);
   await vault.transfer("private-send", payer, send, memo);
   tree = await vault.tree();
   assert.equal(tree.root(), await vault.root(payer.publicKey()));

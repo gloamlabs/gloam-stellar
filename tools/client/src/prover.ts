@@ -49,7 +49,7 @@ export class Prover {
    * Private send: spend `input` (at `path` under `root`) into `payment` and `change`, same asset,
    * amounts adding up. Public inputs [root, nullifier, payment, change].
    */
-  transfer(args: { root: bigint; input: Note; path: MerklePath; payment: Note; change: Note }): Promise<Proof> {
+  transfer(args: { root: bigint; input: Note; path: MerklePath; payment: Note; change: Pick<Note, "asset" | "amount" | "secret" | "commitment"> }): Promise<Proof> {
     const { root, input, path, payment, change } = args;
     if (payment.asset !== input.asset || change.asset !== input.asset) throw new Error("A private send keeps the asset.");
     if (payment.amount + change.amount !== input.amount) throw new Error("Payment and change must add up to the note spent.");

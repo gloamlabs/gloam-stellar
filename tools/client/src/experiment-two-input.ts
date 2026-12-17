@@ -11,6 +11,7 @@ import { Asset, Keypair, Operation, scValToNative } from '@stellar/stellar-sdk';
 import { generateReceiveKey } from '@gloamtrade/sdk';
 import { loadProverFiles } from './artifacts.ts';
 import { fromWord } from './field.ts';
+import { planPayment, twoInputWitness } from './payment.ts';
 import { makeNote } from './note.ts';
 import { Prover } from './prover.ts';
 import { scanPayments, sealPayment } from './memo.ts';
@@ -119,18 +120,15 @@ try {
   for (const [i, n] of inputs.entries()) await vault.shield(`shield-input-${i}`, payer, asset, n.amount, await prover.shield(n));
   let tree = await vault.tree();
   assert.equal(tree.root(), await vault.root(payer.publicKey()));
-  const payment = makeNote(6n * unit, asset);
-  const change = makeNote(unit, asset);
+  const plan = planPayment({
+    tree, asset, amount: 6n * unit, notes: inputs.map((n, index) => ({ ...n, index })),
+    unavailable: new Set(), allowTwo: true,
+  });
+  assert.equal(plan.kind, 'pair');
+  const { payment, change } = plan;
+  assert.ok(change && change.amount === unit);
+  const { input, publicInputs } = twoInputWitness(plan);
   const calculator = await witnessBuilder(await readFile(join(experiment, 'build/circuit/transfer2_js/transfer2.wasm')));
-  const publicInputs = [tree.root(), ...inputs.map(n => n.nullifier), payment.commitment, change.commitment];
-  const input = {
-    root: tree.root(), nullifiers: inputs.map(n => n.nullifier),
-    newCommitment0: payment.commitment, newCommitment1: change.commitment,
-    secretIn: inputs.map(n => n.secret), amountIn: inputs.map(n => n.amount), asset: payment.assetInput,
-    pathElements: inputs.map((_, i) => tree.path(i).pathElements),
-    pathIndices: inputs.map((_, i) => tree.path(i).pathIndices),
-    secretPay: payment.secret, amountPay: payment.amount, secretChange: change.secret, amountChange: change.amount,
-  };
   const witness = join(temporary, 'input.wtns');
   const proofFile = join(temporary, 'transfer2.proof');
   await writeFile(witness, Buffer.from(await calculator.calculateWTNSBin(input, true)), { mode: 0o600 });
@@ -142,6 +140,8 @@ try {
   manifest.proof_bytes = proof.length;
   const receiveKey = await generateReceiveKey({ postQuantum: true });
   const memo = await sealPayment(payment, vault.id, receiveKey.tag);
+  assert.equal(plan.root, await vault.root(payer.publicKey()));
+  for (const { note } of plan.inputs) assert.equal(await vault.isSpent(payer.publicKey(), note.nullifier), false);
   const staged = await vault.stage('stage-combined-payment', payer, proof);
   const args = [addr(payer.publicKey()), bytes(staged.hash), u32(staged.parts), bytes(staged.tail), ...publicInputs.map(word), bytes(memo)];
   const settlement = [addr(payer.publicKey()), ...publicInputs.map(word), bytes(memo)];

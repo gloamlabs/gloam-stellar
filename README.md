@@ -97,6 +97,27 @@ The testnet CLI generates its own keys in memory; it accepts no mainnet option.
 USDC funding buys canonical testnet USDC using Friendbot XLM, and fails if that
 market is unavailable. It does not substitute a locally issued token.
 
+### Choosing payment notes
+
+The [TypeScript planner](tools/client/src/payment.ts) accepts a single vault's
+verified event tree, indexed notes, asset contract, amount in base units and a
+set of spent or locally reserved nullifiers. It chooses the smallest available
+single note that covers the amount. With `allowTwo: true` on the experimental
+vault, it can instead choose the pair with the least change when no single
+note suffices. If neither works it stops before proving. It never breaks one
+payment into separate transfers.
+
+For exact amounts the wallet receives no change note. The circuit still gets
+a fresh zero-value commitment. A plan contains secrets, so keep it local.
+The caller must supply current spent and reserved state, reserve the selected
+notes and recheck the root and nullifiers before submission. Planning alone
+does not reserve funds or reconcile a lost transaction response.
+
+On 17 December 2026 the planner completed a [single-note XLM run](testnet/vault/2026-12-17T07-53-26-358Z/summary.json)
+and a [two-note USDC run](experiments/two-input/testnet/2026-12-17T07-52-15-966Z/summary.json)
+on Stellar testnet. Both runs checked the recipient memo, cashed out both outputs
+and confirmed an empty vault.
+
 The ordinary vault spends one input note per payment. A separate
 [two-input experiment](experiments/two-input/README.md) evaluates atomic combining;
 it is not enabled in the default vault. Persistent contract storage needs TTL

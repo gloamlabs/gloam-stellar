@@ -30,6 +30,14 @@ consumes both notes at settlement. Canonical testnet USDC demonstrated
 0.4 + 0.3 → 0.6 payment + 0.1 change. This experiment is not the default vault
 and is not integrated into a product interface.
 
+## Client update, 17 December 2026
+
+The client now selects notes locally and derives the proof paths from their
+event indices. The default CLI uses one input. The experimental CLI explicitly
+enables two. All 14 client tests, TypeScript checks and 41 Rust tests passed
+on 17 December. New Stellar testnet evidence covers [XLM](testnet/vault/2026-12-17T07-53-26-358Z/manifest.json)
+and [combined USDC](experiments/two-input/testnet/2026-12-17T07-52-15-966Z/manifest.json).
+
 ## Judge run and evidence
 
 Public source: https://github.com/gloamtrade/gloam-stellar/tree/pq-verifier

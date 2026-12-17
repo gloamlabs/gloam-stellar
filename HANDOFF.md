@@ -56,3 +56,24 @@ The official Full Orbit rules require public code, verifiable Stellar execution
 and reproducibility; a video is optional. Deadline: 29 December, 20:00 UTC.
 Technical evidence is ready; Duke still needs to register/submit the BUIDL and
 confirm team/eligibility details. No submission or social post was sent.
+
+## 17 December 2026, client planning
+
+Both CLIs now use tools/client/src/payment.ts. The default stays single-input.
+Use allowTwo only with the experimental vault. Local selection requires the
+caller to supply unavailable nullifiers. The fresh test accounts start with
+none. In a wallet, reserve notes across retries and reconcile ambiguous sends
+before releasing them. A zero remainder produces a padding commitment only.
+
+Node 24 typecheck and 14 tests passed. The Rust suite passed 41 tests with the
+fixture helper ignored. Local proving and verification covered one and two
+inputs with positive and zero change. The two-input proof used indices 1 and 3.
+No live exact-payment run was attempted.
+
+Fresh testnet runs with disposable accounts completed, including both cash-outs
+and an empty vault. See testnet/vault/2026-12-17T07-53-26-358Z/ for
+single-input XLM and experiments/two-input/testnet/2026-12-17T07-52-15-966Z/
+for USDC. The pair used 366,889,668 instructions for prepare and 24,390,125
+for settlement. No contract or verifier changes. Next work is receipt
+expiry and recovery, durable spent and reserved state, event indexing and UI.
+The hackathon submission and production release are still separate tasks.
