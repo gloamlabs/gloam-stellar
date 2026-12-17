@@ -77,3 +77,14 @@ for USDC. The pair used 366,889,668 instructions for prepare and 24,390,125
 for settlement. No contract or verifier changes. Next work is receipt
 expiry and recovery, durable spent and reserved state, event indexing and UI.
 The hackathon submission and production release are still separate tasks.
+
+## 17 December 2026, prepared receipt status
+
+The experimental client writes receipt.json before sending prepare2 or settle2.
+See experiments/two-input/README.md for the read-only check. The prior USDC run's
+hashes were reconstructed from its summary and checked against live testnet RPC.
+The matching settlement was confirmed in ledger 6294080. The write-before-send
+path was exercised locally with a failed disk write and a dropped network reply.
+No new live transfers were needed for these checks. Typecheck and 19 client
+tests passed. The next task is durable note reservations and event reconciliation
+for uncertain outcomes beyond RPC retention. Do not auto-retry on a missing hash.

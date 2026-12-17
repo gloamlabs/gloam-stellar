@@ -13,6 +13,7 @@ import { loadProverFiles } from './artifacts.ts';
 import { fromWord } from './field.ts';
 import { planPayment, twoInputWitness } from './payment.ts';
 import { makeNote } from './note.ts';
+import { saveReceipt } from './receipt.ts';
 import { Prover } from './prover.ts';
 import { scanPayments, sealPayment } from './memo.ts';
 import { Chain, TESTNET } from './stellar.ts';
@@ -148,12 +149,17 @@ try {
   if (direct) {
     await chain.invoke('combined-payment', payer, vault.id, 'transfer2', args);
   } else {
-    await chain.invoke('prepare-combined-payment', payer, vault.id, 'prepare2', args);
+    const ids = { network: 'testnet' as const, payer: payer.publicKey(), vault: vault.id };
+    const prepared = await chain.invoke('prepare-combined-payment', payer, vault.id, 'prepare2', args, {
+      beforeBroadcast: prepare => saveReceipt(output, { ...ids, prepare }),
+    });
     for (const n of inputs) assert.equal(await vault.isSpent(payer.publicKey(), n.nullifier), false);
     assert.equal((await vault.tree()).size, 2);
     const altered = [...settlement.slice(0, -1), bytes(Buffer.from('wrong memo'))];
     assert.ok(await chain.simulateError(payer.publicKey(), vault.id, 'settle2', altered), 'Different memo must fail');
-    await chain.invoke('settle-combined-payment', payer, vault.id, 'settle2', settlement);
+    await chain.invoke('settle-combined-payment', payer, vault.id, 'settle2', settlement, {
+      beforeBroadcast: settle => saveReceipt(output, { ...ids, prepare: prepared.record.hash, settle }),
+    });
     assert.ok(await chain.simulateError(payer.publicKey(), vault.id, 'settle2', settlement), 'Consumed receipt must fail');
   }
   tree = await vault.tree();

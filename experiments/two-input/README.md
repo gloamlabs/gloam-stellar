@@ -71,6 +71,30 @@ capacity to 16,384, keeps 256-column commitment rows, 85 queries and 20 grinding
 bits, and reports the existing prover's soundness calculation. That calculation
 is not an independent cryptographic review.
 
+## Checking an interrupted payment
+
+The prepared testnet CLI saves the signed transaction's hash before each
+broadcast of `prepare2` and `settle2`. A failed journal write stops the send.
+The file contains the testnet payer, vault and hashes. It contains no keys,
+proofs or note secrets. Keep the file private for real users because these
+identifiers link the two operations.
+
+From the repository root, check a run without a signer. The example uses the
+17 December USDC hashes reconstructed from the existing public transaction log.
+
+```sh
+node tools/client/src/check-receipt.ts experiments/two-input/testnet/2026-12-17T07-52-15-966Z
+```
+
+The command reads the testnet RPC. Only `settled` exits successfully. It
+checks the transaction hashes, caller, contract, method, ordered inputs, both
+outputs, exact memo and receipt window. The last valid ledger is the prepare
+ledger plus 17,280. An already confirmed settlement stays confirmed after that
+window. A preparation alone cannot confirm a payment or guarantee it can still
+settle. Missing transactions, including those outside RPC history, remain
+unknown. Keep notes reserved pending reconciliation. The command never submits
+transactions, releases reservations or restores discarded test account keys.
+
 ## Reproduce
 
 Requires Circom, Rust, Stellar CLI, Python 3 and Node 24, plus the existing

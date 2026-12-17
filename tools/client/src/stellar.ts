@@ -41,6 +41,12 @@ export type TxRecord = {
   rent_fee: number;
 };
 
+type InvokeOptions = {
+  extraInstructions?: number;
+  /** Save this hash durably before sending. A rejected write aborts broadcast. */
+  beforeBroadcast?: (hash: string) => Promise<void>;
+};
+
 export type Sent = { record: TxRecord; returnValue?: xdr.ScVal };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -91,7 +97,7 @@ export class Chain {
     await this.server.fundAddress(publicKey, this.net.friendbot);
   }
 
-  async send(step: string, signer: Keypair, op: xdr.Operation, opts: { extraInstructions?: number; classic?: boolean } = {}): Promise<Sent> {
+  async send(step: string, signer: Keypair, op: xdr.Operation, opts: InvokeOptions & { classic?: boolean } = {}): Promise<Sent> {
     const account = await this.server.getAccount(signer.publicKey());
     const raw = new TransactionBuilder(account, { fee: "1000", networkPassphrase: this.net.passphrase })
       .addOperation(op)
@@ -114,17 +120,23 @@ export class Chain {
     if (tx_bytes > 132_096 || (resources?.instructions ?? 0) > 400_000_000) {
       throw new Error(`${step}: exceeds the measured testnet transaction limits; nothing sent.`);
     }
+    const expectedHash = Buffer.from(tx.hash()).toString("hex");
+    await opts.beforeBroadcast?.(expectedHash);
     const res = await this.server.sendTransaction(tx);
     if (res.status === "ERROR") {
       throw new Error(`${step}: rejected: ${res.errorResult?.result.type ?? "unknown"}\n${diagnostics(res.diagnosticEvents)}`);
     }
+    if (res.hash !== expectedHash) throw new Error(`${step}: unexpected RPC transaction hash. Check ${expectedHash} before retrying.`);
     let got: rpc.Api.GetTransactionResponse | undefined;
     for (let i = 0; i < 90; i++) {
       got = await this.server.getTransaction(res.hash);
       if (got.status !== rpc.Api.GetTransactionStatus.NOT_FOUND) break;
       await sleep(1000);
     }
-    if (!got || got.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+    if (!got || got.status === rpc.Api.GetTransactionStatus.NOT_FOUND) {
+      throw new Error(`${step}: outcome unknown for ${expectedHash}. Check before retrying.`);
+    }
+    if (got.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
       const detail = got && "resultXdr" in got && got.resultXdr ? got.resultXdr.result.type : got?.status;
       const diag = got && "diagnosticEventsXdr" in got ? diagnostics(got.diagnosticEventsXdr) : "";
       throw new Error(`${step}: failed (${detail}) ${res.hash}\n${diag}`);
@@ -147,7 +159,7 @@ export class Chain {
     return { record, returnValue: got.returnValue };
   }
 
-  invoke(step: string, signer: Keypair, contract: string, method: string, args: xdr.ScVal[], opts?: { extraInstructions?: number }): Promise<Sent> {
+  invoke(step: string, signer: Keypair, contract: string, method: string, args: xdr.ScVal[], opts?: InvokeOptions): Promise<Sent> {
     return this.send(step, signer, Operation.invokeContractFunction({ contract, function: method, args }), opts);
   }
 
