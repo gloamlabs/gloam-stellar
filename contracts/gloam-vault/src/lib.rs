@@ -153,6 +153,8 @@ enum Key {
     Seen(BytesN<32>),
     Change(BytesN<32>),
     Stage(Address, BytesN<32>, u32),
+    /// Every asset ever given limits, so `keep` can renew their entries.
+    Assets,
 }
 
 #[contracterror]
@@ -454,12 +456,21 @@ fn check_limit_values(env: &Env, per_deposit: i128, total: i128) {
     ensure(env, per_deposit >= 0 && total >= 0, Error::BadLimit);
 }
 
+fn listed(env: &Env) -> Vec<Address> {
+    env.storage().instance().get(&Key::Assets).unwrap_or_else(|| Vec::new(env))
+}
+
 fn set_limit(env: &Env, asset: &Address, per_deposit: i128, total: i128) {
     check_limit_values(env, per_deposit, total);
     let mut s = asset_state(env, asset);
     s.per_deposit = per_deposit;
     s.total = total;
     save_asset(env, asset, &s);
+    let mut assets = listed(env);
+    if !assets.contains(asset) {
+        assets.push_back(asset.clone());
+        env.storage().instance().set(&Key::Assets, &assets);
+    }
     DepositLimitSet { asset: asset.clone(), per_deposit, total }.publish(env);
 }
 
@@ -842,11 +853,19 @@ impl GloamVault {
         BytesN::from_array(&env, &address_word(&env, &address))
     }
 
-    /// Extend the TTL of the vault's code, instance and tree (anyone can pay for it).
+    /// Extend the TTL of the vault's code, instance, tree and every listed asset's entry
+    /// (anyone can pay for it). History rows and spent or seen flags are renewed from outside,
+    /// with the network's own TTL extension.
     pub fn keep(env: Env) {
         keep_instance(&env);
         let p = env.storage().persistent();
         p.extend_ttl(&Key::Tree, KEEP_THRESHOLD, KEEP_TTL);
+        for asset in listed(&env).iter() {
+            let key = Key::Asset(asset);
+            if p.has(&key) {
+                p.extend_ttl(&key, KEEP_THRESHOLD, KEEP_TTL);
+            }
+        }
     }
 }
 

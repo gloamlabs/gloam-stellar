@@ -1164,3 +1164,33 @@ fn a_spent_note_stays_spent_after_its_flag_is_archived() {
     assert_eq!(w.token(&w.asset).balance(&w.recipient), 0);
     w.assert_backed();
 }
+
+/// `keep` renews the tree, the instance and every listed asset's entry, including an asset
+/// listed after deploy through the notice, so an idle asset's limits never lapse.
+#[test]
+fn keep_renews_every_listed_asset() {
+    use soroban_sdk::testutils::storage::Persistent as _;
+    let w = world();
+    let e = &w.env;
+    let ttl = |a: &Address| {
+        e.as_contract(&w.id, || {
+            let key: SVec<Val> = SVec::from_array(e, [Symbol::new(e, "Asset").into_val(e), a.into_val(e)]);
+            e.storage().persistent().get_ttl(&key)
+        })
+    };
+    let third = e.register_stellar_asset_contract_v2(Address::generate(e)).address();
+    let change = vault::Change::DepositLimit(third.clone(), 1_000, 10_000);
+    w.vault.queue_change(&change);
+    e.ledger().set_timestamp(e.ledger().timestamp() + 3 * 24 * 60 * 60);
+    w.vault.execute_change(&change);
+    let assets = [w.asset.clone(), w.other.clone(), third];
+    // close to expiry: every entry is under the renewal threshold
+    let least = assets.iter().map(|a| ttl(a)).min().unwrap();
+    e.ledger().set_sequence_number(e.ledger().sequence() + least - 100);
+    let low: std::vec::Vec<u32> = assets.iter().map(|a| ttl(a)).collect();
+    w.vault.keep();
+    for (a, before) in assets.iter().zip(low) {
+        let after = ttl(a);
+        assert!(after > before + 1_000, "an asset entry was not renewed: {after} after {before}");
+    }
+}

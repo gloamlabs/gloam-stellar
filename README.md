@@ -17,9 +17,12 @@ circuit, one instance per circuit.
 - The default build is the mainnet one: no direct `transfer2`, and storage lifetimes of
   120 days for the vault (the network's minimum for a new persistent entry) and about
   173 days for the verifier.
-- The `testnet` feature adds the direct `transfer2` and the testnet lifetimes. With it, this
-  source gives exactly the code deployed on testnet: vault `2740d079…` (CD4FDXT…) and verifier
-  `230bce31…`. `make testnet-build` checks that.
+- The `testnet` feature adds the direct `transfer2` and the testnet lifetimes. At a98cb22,
+  this source with it gives exactly the code deployed on testnet: vault `2740d079…` (CD4FDXT…)
+  and verifier `230bce31…`. `make testnet-build` checks the current source against the
+  testnet deployment, so it fails until testnet is redeployed after a change.
+- `keep` also renews every listed asset's entry. History rows and spent or seen flags are
+  renewed from outside with the network's own TTL extension (a mainnet keeper).
 - `make mainnet` builds both, checks the vault's interface and writes the hashes, versions and
   commit to `deploy/mainnet/build.json`. A deploy uploads exactly those files.
 

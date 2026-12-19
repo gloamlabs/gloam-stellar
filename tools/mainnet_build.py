@@ -4,7 +4,9 @@
     python3 tools/mainnet_build.py            the mainnet build: writes deploy/mainnet/build.json
     python3 tools/mainnet_build.py --testnet  the same source with the `testnet` feature: checks it
                                               gives the code deployed on testnet
-                                              (experiments/two-input/app-testnet.json)
+                                              (experiments/two-input/app-testnet.json). It fails
+                                              once the source moves past the testnet deployment:
+                                              redeploy testnet before mainnet.
 
 The mainnet vault must not export the direct two-input send (`transfer2`), only the prepared
 path (`prepare2`, `settle2`). One verifier build serves every circuit (1, 3, 5 and 6), one
@@ -61,7 +63,8 @@ if TESTNET:
     print(f"vault    {vault_hash} (testnet {deployed['code_hash']})")
     print(f"verifier {verifier_hash} (testnet {deployed['verifier_code_hash']})")
     if vault_hash != deployed["code_hash"] or verifier_hash != deployed["verifier_code_hash"]:
-        sys.exit("This source with the testnet feature does not give the code deployed on testnet.")
+        sys.exit("Testnet runs older code than this source (a98cb22 was the last that matched). Deploy this\n"
+                 "build to testnet and update app-testnet.json, then run it there before any mainnet deploy.")
     print("Same code as the testnet deployment.")
     sys.exit(0)
 
