@@ -1,0 +1,52 @@
+{
+  "purpose": "Mainnet build. A deploy uploads exactly these files; check both hashes first.",
+  "commit": "faf703ae4bdba61078c1ccdf37ea94c137a55fd5",
+  "dirty": true,
+  "stellar_cli": "stellar 30.0.1 (f2a7b74175c34585f3b30a1abf42a2d41cbcc390)",
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+  "vault": {
+    "file": "target/wasm32v1-none/release/gloam_vault.wasm",
+    "sha256": "a063ff2b4508ad607da636bcbd7f9d4db68d4d138cf71e3caae970b66f08da05",
+    "bytes": 48280,
+    "functions": [
+      "__constructor",
+      "address_input",
+      "asset",
+      "cancel_change",
+      "change_eta",
+      "collect_fees",
+      "execute_change",
+      "fee",
+      "history",
+      "is_known_root",
+      "is_seen",
+      "is_spent",
+      "is_staged",
+      "keep",
+      "lower_deposit_limit",
+      "lower_withdraw_fee",
+      "next_index",
+      "owner",
+      "prepare2",
+      "queue_change",
+      "root",
+      "settle2",
+      "shield",
+      "stage",
+      "transfer",
+      "unshield",
+      "verifiers"
+    ]
+  },
+  "verifier": {
+    "file": "target/wasm32v1-none/release/gloam_pq_verifier.wasm",
+    "sha256": "e4f30cfcb6cf14f8ed95596644efce4551c196281f0500cbe89e6ae089642bad",
+    "bytes": 78197,
+    "circuits": [
+      1,
+      3,
+      5,
+      6
+    ]
+  }
+}

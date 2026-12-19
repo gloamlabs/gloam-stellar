@@ -1,0 +1,21 @@
+trustline-payer: 2f0d18fd5c0253d891b97d23a3aabd7e9c306cf4c522c697dcb6fae6b09663c6, 220 bytes, 0 instructions, 100 stroops
+trustline-recipient: fce88a8ca3860fafae247f99234e59e2600eb02e2bdf6fc061a72e6cb584e8b6, 220 bytes, 0 instructions, 100 stroops
+trustline-treasury: c236a4c3ec1e4bd02f8be7838b9b595594303c21ec438b6657141f5a61eeccc7, 220 bytes, 0 instructions, 100 stroops
+fund-testnet-usdc: f5d87c16b7c2ff7f2cf63d8b02386fc54fe4c32aeba942ee190df5838baf66ad, 272 bytes, 0 instructions, 100 stroops
+upload-vault: e2a1d5b1fbfa7dc3e152f9b6f114885f494177254d42ab6f30f5853af4b5e1c3, 48528 bytes, 41694811 instructions, 193005730 stroops
+deploy-vault: d3add76d87be149e5f81bdcc8872754e3b84f1d74fe830e162e1003c201f1ac5, 2420 bytes, 5158759 instructions, 3235504284 stroops
+shield: 62c329e8b667f7db422b99a168e61c056ad3922bd8796e4fa43b842b29e6327c, 62788 bytes, 216015098 instructions, 5832296 stroops
+stage-private-send-0: 8557de2faac0a96e972a2d425c60239a84cc0cb3156fa9661b0ad8bed6206ff4, 33624 bytes, 3560814 instructions, 160539 stroops
+private-send: 7e4a76975e7cce84b9a93e001832706ac82343b017a21dae01a5a6bfcbdd0632, 124100 bytes, 342411474 instructions, 32687574 stroops
+stage-secure-payment-0: 0bcd6584310a2daa967561cf2019ce0fa3f231dfb11f9d29e13a1acd20becc4c, 33400 bytes, 3541883 instructions, 159483 stroops
+secure-payment: 5b11181a48eb89f141e98469d427b23d1f1e6c1018755dfa72da0c73b616a4dd, 124100 bytes, 343203074 instructions, 32687811 stroops
+stage-private-send-2-0: c5f1adbf3b8bbdbba0462054b0d02c4013d4124e06adaf8b8fd39243a2505de5, 33048 bytes, 3512132 instructions, 157823 stroops
+private-send-2: 520cb487fc883f4bdaa6a6668c63d6db811ea535bd99ec077cfdd782463c55af, 124100 bytes, 341686245 instructions, 32687356 stroops
+stage-payer-takes-back-0: fbdcc873219807b3ba78fd05c550f5ef6dc82735643582746d1470613b108164, 33720 bytes, 3568928 instructions, 160991 stroops
+payer-takes-back: 5d3ceb41db4c51969b3c7a0928ae0b1b84aa6b6f085a00642b8298f226755b67, 121972 bytes, 317541117 instructions, 5028457 stroops
+stage-cash-out-0: 571472a1fb89c1343aeed33eadb0101a0d04190aa6e1f3c4fb762ce42fd67c5f, 33368 bytes, 3539178 instructions, 159332 stroops
+cash-out: 0fd590ddb2a3f95f60a65495fb10c8ddb8263c3070f2abde7f193585c51ff7a9, 121972 bytes, 317066986 instructions, 5028315 stroops
+stage-cash-out-change-0: 33870fd0f1977ff8219fa95051c0cc1d88e8bfe854c9d347e8bf16e040a776ee, 33304 bytes, 3533768 instructions, 159031 stroops
+cash-out-change: 4412f67622acfd7a03e07c0ad7f714ec3e60cbedfc5b5ed502dcaabc9fe585c5, 121972 bytes, 316977741 instructions, 5028288 stroops
+collect-fees: 079636aaffc8ef10814b99e128f2cd34d06a4f477e35278f566be49265f13f81, 744 bytes, 1101795 instructions, 8677 stroops
+Complete: /Users/duke/Desktop/Projects/workspace/gloam-night/wt-stellar-mainnet/testnet/vault/2026-12-19T23-16-10-469Z

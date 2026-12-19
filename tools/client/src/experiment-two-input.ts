@@ -20,15 +20,21 @@ import { scanPayments, sealPayment } from './memo.ts';
 import { Chain, TESTNET } from './stellar.ts';
 import { Vault, addr, bytes, constructorArgs, u32, word } from './vault.ts';
 
-const symbol = (process.argv[3] ?? 'xlm').toUpperCase();
-const direct = process.argv.includes('--direct');
-if (process.argv[2] !== 'testnet' || !['XLM', 'USDC'].includes(symbol)) {
-  throw new Error('Usage: node src/experiment-two-input.ts testnet [xlm|usdc] [--direct] (requires experiments/two-input builds)');
+const args = process.argv.slice(2);
+const direct = args.includes('--direct');
+if (direct) args.splice(args.indexOf('--direct'), 1);
+const flag = args.indexOf('--verifiers');
+const verifierFile = flag >= 0 ? args.splice(flag, 2)[1] : undefined;
+const symbol = (args[1] ?? 'xlm').toUpperCase();
+if (args[0] !== 'testnet' || args.length > 2 || !['XLM', 'USDC'].includes(symbol) || (flag >= 0 && !verifierFile)) {
+  throw new Error('Usage: node src/experiment-two-input.ts testnet [xlm|usdc] [--direct] [--verifiers <file>] (requires the two-input prover build)');
 }
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const experiment = join(root, 'experiments/two-input');
+// The two-input prover and witness generator from run.py (ignored build folder).
+const proverBuild = process.env.GLOAM_TWO_INPUT_BUILD ?? join(experiment, 'build');
 const require = createRequire(import.meta.url);
-const witnessBuilder = require(join(experiment, 'build/circuit/transfer2_js/witness_calculator.js'));
+const witnessBuilder = require(join(proverBuild, 'circuit/transfer2_js/witness_calculator.js'));
 const exec = promisify(execFile);
 const chain = new Chain(TESTNET);
 const payer = Keypair.random();
@@ -55,14 +61,17 @@ chain.onRecord = async r => {
 };
 
 try {
-  const built = join(experiment, 'build/soroban/target/wasm32v1-none/release');
-  // Check artifacts before funding any accounts.
+  // The committed contracts as last built: `make mainnet` (no direct transfer2) or
+  // `make testnet-build`. Check artifacts before funding any accounts.
+  const built = join(root, 'target/wasm32v1-none/release');
   const verifierWasm = await readFile(join(built, 'gloam_pq_verifier.wasm'));
   const vaultWasm = await readFile(join(built, 'gloam_vault.wasm'));
-  const blob = await readFile(join(experiment, 'build/fixtures/transfer2.pqc'));
+  const blob = await readFile(join(root, 'fixtures/transfer2.pqc'));
   const memoBlob = await readFile(join(root, 'fixtures/transfer_memo.pqc'));
-  const params = JSON.parse(await readFile(join(experiment, 'build/result.json'), 'utf8')) as { circuit_id: number };
+  assert.ok(blob.equals(await readFile(join(proverBuild, 'fixtures/transfer2.pqc'))), 'The prover build must prove the committed transfer2 circuit');
+  const params = JSON.parse(await readFile(join(proverBuild, 'result.json'), 'utf8')) as { circuit_id: number };
   assert.equal(params.circuit_id, 6, 'Rebuild the two-input experiment (run.py) for the memo-bound circuit');
+  const pinned = verifierFile ? JSON.parse(await readFile(verifierFile, 'utf8')) as Record<string, string> : undefined;
   for (const k of [payer, recipient, treasury]) await chain.fund(k.publicKey());
   if (symbol === 'USDC') {
     for (const [name, k] of [['payer', payer], ['recipient', recipient], ['treasury', treasury]] as const) {
@@ -73,29 +82,44 @@ try {
       destAsset: token, destAmount: '1', path: [],
     }), { classic: true });
   }
-  // Both private sends bind their message (circuit 5 for one input, 6 for two): deploy their
-  // verifiers from the experiment's verifier build and load the pinned blobs. Shield and
-  // unshield reuse the deployed phase-one verifiers.
-  const verifierCode = await chain.upload('upload-two-input-verifier', payer, verifierWasm);
-  const verifier = await chain.create('deploy-two-input-verifier', payer, verifierCode, [u32(6)]);
-  for (let offset = 0, i = 0; offset < blob.length; offset += 60_000, i++) {
-    await chain.invoke(`load-two-input-${i}`, payer, verifier.id, 'load', [u32(i), bytes(blob.subarray(offset, offset + 60_000))]);
+  // Both private sends bind their message (circuit 5 for one input, 6 for two). With
+  // `--verifiers` (tools/testnet.sh rehearse) all four verifiers are already deployed and
+  // loaded. Otherwise deploy those two from the verifier build and load the pinned blobs (a
+  // testnet-feature build: a mainnet one's first rent is too large for this client), and reuse
+  // the deployed phase-one shield and unshield verifiers.
+  let verifiers: { shield: string; transfer: string; unshield: string };
+  let combine: string;
+  let verifierCodeHash: string;
+  if (pinned) {
+    verifiers = { shield: pinned.shield!, transfer: pinned.transfer!, unshield: pinned.unshield! };
+    combine = pinned.combine!;
+    verifierCodeHash = pinned.verifier_code_hash!;
+  } else {
+    const verifierCode = await chain.upload('upload-two-input-verifier', payer, verifierWasm);
+    const verifier = await chain.create('deploy-two-input-verifier', payer, verifierCode, [u32(6)]);
+    for (let offset = 0, i = 0; offset < blob.length; offset += 60_000, i++) {
+      await chain.invoke(`load-two-input-${i}`, payer, verifier.id, 'load', [u32(i), bytes(blob.subarray(offset, offset + 60_000))]);
+    }
+    const memoVerifier = await chain.create('deploy-transfer-memo-verifier', payer, verifierCode, [u32(5)]);
+    for (let offset = 0, i = 0; offset < memoBlob.length; offset += 60_000, i++) {
+      await chain.invoke(`load-transfer-memo-${i}`, payer, memoVerifier.id, 'load', [u32(i), bytes(memoBlob.subarray(offset, offset + 60_000))]);
+    }
+    verifiers = {
+      shield: 'CBOGOFKXQBURSPNLBACTZF574DZAYPNARHBGO3ELTG3SRJ6AF32MBDEH',
+      transfer: memoVerifier.id,
+      unshield: 'CBAFEO2BFYLELHBOIM6JS4LYNDVBAPN74GTOTIDO4E6FHONVGM5VTDZL',
+    };
+    combine = verifier.id;
+    verifierCodeHash = verifierCode.toString('hex');
   }
-  const memoVerifier = await chain.create('deploy-transfer-memo-verifier', payer, verifierCode, [u32(5)]);
-  for (let offset = 0, i = 0; offset < memoBlob.length; offset += 60_000, i++) {
-    await chain.invoke(`load-transfer-memo-${i}`, payer, memoVerifier.id, 'load', [u32(i), bytes(memoBlob.subarray(offset, offset + 60_000))]);
-  }
-  const verifiers = {
-    shield: 'CBOGOFKXQBURSPNLBACTZF574DZAYPNARHBGO3ELTG3SRJ6AF32MBDEH',
-    transfer: memoVerifier.id,
-    unshield: 'CBAFEO2BFYLELHBOIM6JS4LYNDVBAPN74GTOTIDO4E6FHONVGM5VTDZL',
-  };
   const vaultCode = await chain.upload('upload-combine-vault', payer, vaultWasm);
+  // A rehearsal names the build it must deploy (tools/rehearse-testnet.sh).
+  if (process.env.GLOAM_EXPECT_VAULT_SHA) assert.equal(vaultCode.toString('hex'), process.env.GLOAM_EXPECT_VAULT_SHA, 'vault build');
   const deployed = await chain.create('deploy-combine-vault', payer, vaultCode, [
     ...constructorArgs(payer.publicKey(), verifiers, 50, treasury.publicKey(), [{ asset, perDeposit: 100_000_000n, total: 1_000_000_000n }]),
-    addr(verifier.id),
+    addr(combine),
   ]);
-  Object.assign(manifest, { vault: deployed.id, verifier: verifier.id, transfer_memo_verifier: memoVerifier.id, verifier_code_hash: verifierCode.toString('hex'), vault_code_hash: vaultCode.toString('hex') });
+  Object.assign(manifest, { vault: deployed.id, verifier: combine, transfer_memo_verifier: verifiers.transfer, shield_verifier: verifiers.shield, unshield_verifier: verifiers.unshield, verifier_code_hash: verifierCodeHash, vault_code_hash: vaultCode.toString('hex') });
   await save();
   const vault = new Vault(chain, deployed.id, deployed.record.ledger);
   const prover = new Prover(await loadProverFiles());
@@ -115,12 +139,12 @@ try {
   const receiveKey = await generateReceiveKey({ postQuantum: true });
   const memo = await sealPayment(payment, vault.id, receiveKey.tag);
   const { input, publicInputs } = twoInputWitness(plan, memo);
-  const calculator = await witnessBuilder(await readFile(join(experiment, 'build/circuit/transfer2_js/transfer2.wasm')));
+  const calculator = await witnessBuilder(await readFile(join(proverBuild, 'circuit/transfer2_js/transfer2.wasm')));
   const witness = join(temporary, 'input.wtns');
   const proofFile = join(temporary, 'transfer2.proof');
   await writeFile(witness, Buffer.from(await calculator.calculateWTNSBin(input, true)), { mode: 0o600 });
-  const cli = join(experiment, 'build/prover/target/release/pq-cli');
-  const circuit = join(experiment, 'build/fixtures/transfer2.pqc');
+  const cli = join(proverBuild, 'prover/target/release/pq-cli');
+  const circuit = join(root, 'fixtures/transfer2.pqc');
   await exec(cli, ['prove', 'transfer2', circuit, witness, proofFile]);
   await exec(cli, ['verify', 'transfer2', circuit, proofFile, ...publicInputs.map(String)]);
   const proof = await readFile(proofFile);
@@ -161,7 +185,9 @@ try {
   assert.equal(tree.size, 4);
   assert.equal(tree.root(), await vault.root(payer.publicKey()));
   for (const n of inputs) assert.equal(await vault.isSpent(payer.publicKey(), n.nullifier), true);
-  assert.ok(await chain.simulateError(payer.publicKey(), vault.id, 'transfer2', args), 'Replay must fail');
+  // Replaying the settled proof fails: its outputs are already in the tree (DuplicateCommitment,
+  // checked before the spent inputs). The mainnet build has no direct transfer2 to try it on.
+  assert.match(String(await chain.simulateError(payer.publicKey(), vault.id, direct ? 'transfer2' : 'prepare2', args)), /Error\(Contract, #4\)/, 'Replay must fail on its existing outputs');
   const restored = await recoverChange(output, vault, senderKey, payer.publicKey(), after);
   assert.ok(restored.state === "matched" && restored.memoMatches && restored.change);
   assert.equal(restored.change.commitment, change.commitment);

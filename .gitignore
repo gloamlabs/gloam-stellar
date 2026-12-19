@@ -9,6 +9,9 @@ test_snapshots
 testnet/*.envelope.json
 testnet/*.xdr
 testnet/*.out
+testnet/rehearsal/**/*.envelope.json
+testnet/rehearsal/**/*.xdr
+testnet/rehearsal/**/*.out
 
 # the Stellar client: dependencies, downloaded prover files, throwaway testnet keys and notes
 tools/client/node_modules

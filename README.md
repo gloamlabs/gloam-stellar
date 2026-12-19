@@ -26,6 +26,14 @@ circuit, one instance per circuit.
 - `make mainnet` builds both, checks the vault's interface and writes the hashes, versions and
   commit to `deploy/mainnet/build.json`. A deploy uploads exactly those files.
 
+`make rehearse-testnet` (tools/rehearse-testnet.sh) runs the mainnet build on testnet: four
+fresh verifiers from the mainnet verifier build, then the one-input flow (shield, private send,
+secure, take back, cash out, fees) and the two-input flow (two deposits, `prepare2`, `settle2`,
+both outputs cashed out), each on a fresh vault from the mainnet vault build. The first
+rehearsal, on 20 December (testnet/rehearsal/2026-12-19T23-13-52Z), completed both flows with
+vault `a063ff2b…` and verifier `e4f30cfc…`. A replayed two-input proof is refused for its
+existing outputs and a replayed settlement for its consumed receipt.
+
 No mainnet deployment exists, and none should happen before an independent review of this
 code.
 
@@ -81,7 +89,7 @@ The memo-bound transfer verifier is `CCDVQVRCZA3LNAOCKIDIRHFPLNNW5U3OW3WJQRKOWMK
 (circuit 6), both from the experiment's verifier build. Against the morning's one-input
 run on the earlier code, the shield's charged fee went from 0.0814 to 0.0788 XLM and the
 private send's from 0.0649 to 0.0600 XLM, each writing one entry fewer. The private send
-declared 341,904,941 instructions (85.5% of the limit). The hardened [app testnet vault](experiments/two-input/app-testnet.json) uses both new verifiers. The prior vault remains available for withdrawals.
+declared 341,904,941 instructions (85.5% of the limit). The hardened app testnet vault of 17 December ([previous-testnet.json](experiments/two-input/previous-testnet.json)) uses both new verifiers. The prior vault remains available for withdrawals.
 
 ## Vault result, 16 December 2026
 

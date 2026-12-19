@@ -144,7 +144,7 @@ two inputs in experiments/two-input/testnet/2026-12-17T14-45-41-002Z/.
 
 The app testnet deployment at ledger 6300168 uses the hardened two-input
 build and the memo-bound verifiers from the recorded testnet experiment.
-Deployment and code hashes are in experiments/two-input/app-testnet.json.
+Deployment and code hashes are in experiments/two-input/previous-testnet.json (app-testnet.json until 20 December).
 The previous instance remains in legacy-testnet.json for withdrawal and recovery.
 The scheduled inventory inspects both, using STELLAR_LEGACY=1 for the previous
 instance only. Only that version stores individual Root entries.

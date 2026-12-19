@@ -1,0 +1,16 @@
+(node:42391) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+upload-combine-vault: 1546275ceb996b9bce185aaabd9cbba06fda774c6b96f2ae5184ffc725ac806e, 48528 bytes, 43410059 instructions
+deploy-combine-vault: 99bcd1a3e952bd2ee19a7acf8900f6a4a46763214667d2812b40153df5f4b415, 2420 bytes, 5152370 instructions
+shield-input-0: 8d3ff9766502800efe1325737284ea165c800112fe3174deb071ef3e1cae3963, 61968 bytes, 215086108 instructions
+shield-input-1: f93cbd7b53ca0bd0faf0f05a106fee4d462a7e9f0e8059dfd4b01e69cdce24db, 62384 bytes, 215589502 instructions
+stage-combined-payment-0: 464434af0ef4e1aa575d350a6650dc6c10634d965211f976c0266d09f658a526, 64760 bytes, 6192312 instructions
+stage-combined-payment-1: 4b644f30c9e37cb9a863261344e5faa651f2ca57a33299f97806038a56f7c1cc, 54008 bytes, 5283594 instructions
+prepare-combined-payment: 54d39e4e71d11bb6a9f119531e2334c52985d5b8aa8b1c3d956f802816e3e33b, 124304 bytes, 364982412 instructions
+settle-combined-payment: 6e229db1d1049bfb5c9fdc8430b0bcd3eae9e6e0ff70746f139986add542f6a9, 3748 bytes, 25056436 instructions
+stage-cash-out-0-0: 874ff6d0e3af4982b86c807a38b59224b1fc98f12a25d5237935beb9d8a9df58, 32056 bytes, 3428293 instructions
+cash-out-0: f6248924f5f2f3be034d8d853745c430804c7cd4ca39af1c7bc40a03e0165284, 121928 bytes, 314409281 instructions
+stage-cash-out-1-0: ef1b07b80af7c668b6b689949b708bfbad4e41b2446713bffbdfb6b911195235, 33784 bytes, 3574337 instructions
+cash-out-1: 9da4a0f486edf45584f5e83db4a0c69a2dbbf3c42b39bd9704ae134614ba5a23, 121928 bytes, 317567228 instructions
+collect-fees: ab810204be5309f8746f55f8ac1f14b2c877dfbbe8d765866d68c80db95c9186, 700 bytes, 1070031 instructions
+Complete: /Users/duke/Desktop/Projects/workspace/gloam-night/wt-stellar-mainnet/experiments/two-input/testnet/2026-12-19T23-23-07-910Z
