@@ -34,6 +34,11 @@ rehearsal, on 20 December (testnet/rehearsal/2026-12-19T23-13-52Z), completed bo
 vault `a063ff2b…` and verifier `e4f30cfc…`. A replayed two-input proof is refused for its
 existing outputs and a replayed settlement for its consumed receipt.
 
+The app's testnet vault is now that build: `CA27TNJS…` ([app-testnet.json](experiments/two-input/app-testnet.json),
+ledger 6339826), on the rehearsal's verifiers, with the previous app vault's caps (10 per
+deposit, 100 in all, per asset) and no fee. The app opens a backup for an earlier vault
+withdrawal only.
+
 No mainnet deployment exists, and none should happen before an independent review of this
 code.
 
