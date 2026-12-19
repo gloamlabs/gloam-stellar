@@ -1,0 +1,33 @@
+{
+  "network": "testnet",
+  "status": "complete",
+  "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+  "symbol": "XLM",
+  "verifiers": {
+    "shield": "CBOGOFKXQBURSPNLBACTZF574DZAYPNARHBGO3ELTG3SRJ6AF32MBDEH",
+    "transfer": "CCDVQVRCZA3LNAOCKIDIRHFPLNNW5U3OW3WJQRKOWMKES7ZTGAHZ77D6",
+    "unshield": "CBAFEO2BFYLELHBOIM6JS4LYNDVBAPN74GTOTIDO4E6FHONVGM5VTDZL"
+  },
+  "combine": "CDD4NZG7NEOKSTW35MUVI5O4ZQ6DTZ47MOBGU74CJCVXARMBYUYN62D6",
+  "payer": "GCCISR5ACNNGARR5SVFGUOCPES6UWGRYRZCW4XAIDCZS6UONC6GBCICO",
+  "recipient": "GB3OMLDYCK6Y5QHGQCOAYA3ZPGTQNPUNS7VCVVJ4BQTFNXBJ25ADFDTH",
+  "treasury": "GBDL4E2JMFGUEFX3T2P2M7WDLN5XWMUYSSDL46GG7NYJRPAYDUMEJVXM",
+  "relayer": "GBRLOZKQWTBFQJCAO2OY5MJSNSC5VKSNJ5C3CNWV33QVFP64ZKKKHW7V",
+  "keys": "Generated for this run, never persisted; do not deposit into this prototype.",
+  "vault": "CAIGMJ5GYSDB344JILFCK5ZATE2SCVVUUF2M43KJKXDLLLSD3PJK5WFI",
+  "code_hash": "96fd7b7d25416e662837a1eb3c15dc7bcab9b49861c83743887dcf9d0a34f59f",
+  "deploy_ledger": 6339923,
+  "change_recovery": "decrypted, matched, cashed out and excluded on rescan",
+  "receive_finality": "payment secured into a payee-only note before cash out; a payment the payer took back reads spent",
+  "checks": [
+    "event tree equals on-chain root",
+    "encrypted recipient memo opens",
+    "payment open until secured",
+    "secured note only the recipient can spend",
+    "payment taken back by its payer reads spent",
+    "nullifiers spent",
+    "0.5% cash-out fee",
+    "recipient and treasury balances",
+    "vault emptied"
+  ]
+}

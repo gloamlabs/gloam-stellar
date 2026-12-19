@@ -39,6 +39,32 @@ ledger 6339826), on the rehearsal's verifiers, with the previous app vault's cap
 deposit, 100 in all, per asset) and no fee. The app opens a backup for an earlier vault
 withdrawal only.
 
+### What an operation costs
+
+Most of a payment's fee is storage rent. Every operation writes new persistent entries (the
+journal row with its encrypted memos, the commitment and nullifier markers), and the vault keeps
+them for `KEEP_TTL`. Mainnet requires 120 days for any new persistent entry
+(`min_persistent_ttl` 2,073,600), so the mainnet build keeps them exactly that long. Rent per
+byte follows the network's live Soroban state size against its target.
+
+Fees charged on testnet, in XLM, from the one-input runs in `testnet/vault`:
+
+| Operation | 17 Dec, testnet build | 20 Dec, testnet build | 20 Dec, mainnet build |
+| --- | ---: | ---: | ---: |
+| Shield | 0.084 | 0.332 | 0.583 |
+| Private send | 0.062 | 1.611 | 3.269 |
+| Cash out | 0.045 | 0.267 | 0.503 |
+
+The same code cost far more on 20 December than on 17 December: testnet's rent rate rose
+(about 6.27 GB of live state against its 7 GB target). The mainnet build roughly doubles the
+testnet build because its entries live 120 days instead of up to 1,000,000 ledgers.
+
+Mainnet on 20 December held about 1.72 GB against a 3 GB target, which puts its rent at the
+network floor, about a seventh of testnet's rate. On that basis a mainnet private send would
+cost about 0.5 XLM and a shield or cash out about 0.1. The rate starts rising once mainnet state
+passes about 2 GB and is ten times the floor at 3 GB. The encrypted memos in the journal are
+most of the bytes; moving them out of contract storage is the main lever if mainnet rent rises.
+
 No mainnet deployment exists, and none should happen before an independent review of this
 code.
 
