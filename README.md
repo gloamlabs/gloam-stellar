@@ -6,6 +6,29 @@ are built locally from the Gloam circuits and checked by pinned verifier contrac
 
 Status: prototype, running on Stellar testnet. No external review; no mainnet deployment.
 
+## Mainnet build, 19 December 2026
+
+The hardened vault and its verifier are now the crates themselves, not patches applied by
+the experiment scripts: `contracts/gloam-vault` has the two-input send (`prepare2`,
+`settle2`), the history archive and the combine verifier, and `crates/gloam-pq-verify` with
+`contracts/pq-verifier` pins circuit 6 beside 1, 3 and 5. One verifier build serves every
+circuit, one instance per circuit.
+
+- The default build is the mainnet one: no direct `transfer2`, and storage lifetimes of
+  120 days for the vault (the network's minimum for a new persistent entry) and about
+  173 days for the verifier.
+- The `testnet` feature adds the direct `transfer2` and the testnet lifetimes. At a98cb22,
+  this source with it gives exactly the code deployed on testnet: vault `2740d079…` (CD4FDXT…)
+  and verifier `230bce31…`. `make testnet-build` checks the current source against the
+  testnet deployment, so it fails until testnet is redeployed after a change.
+- `keep` also renews every listed asset's entry. History rows and spent or seen flags are
+  renewed from outside with the network's own TTL extension (a mainnet keeper).
+- `make mainnet` builds both, checks the vault's interface and writes the hashes, versions and
+  commit to `deploy/mainnet/build.json`. A deploy uploads exactly those files.
+
+No mainnet deployment exists, and none should happen before an independent review of this
+code.
+
 ## Hardening for mainnet, 17 December 2026
 
 Three changes from the 17 December security review. The testnet vaults in the later

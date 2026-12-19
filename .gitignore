@@ -13,3 +13,10 @@ testnet/*.out
 # the Stellar client: dependencies, downloaded prover files, throwaway testnet keys and notes
 tools/client/node_modules
 tools/client/artifacts
+
+# measurements the two-input vault tests write at the root
+/prepared-meter.json
+/shape-meter.json
+/vault-meter.json
+# written by tools/mainnet_build.py for each build; the PR and deploy notes carry the hashes
+/deploy/mainnet/build.json

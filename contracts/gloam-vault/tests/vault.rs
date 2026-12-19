@@ -86,6 +86,7 @@ struct World {
     vault: vault::Client<'static>,
     id: Address,
     verifiers: vault::Verifiers,
+    combine: Address,
     asset: Address,
     other: Address,
     owner: Address,
@@ -125,14 +126,16 @@ fn world() -> World {
     let [owner, treasury, alice, relayer, recipient, attacker] = core::array::from_fn(|_| Address::generate(&env));
     env.mock_all_auths();
     let limits = SVec::from_array(&env, [limit(&asset, 1_000_000, 10_000_000), limit(&other, 1_000_000, 10_000_000)]);
-    let id = env.register(vault::WASM, (owner.clone(), verifiers.clone(), FEE_BPS, treasury.clone(), limits));
+    // the two-input send's verifier (circuit 6), made after everything the fixtures' proofs name
+    let combine = deploy_verifier(&env, 6, "transfer2");
+    let id = env.register(vault::WASM, (owner.clone(), verifiers.clone(), FEE_BPS, treasury.clone(), limits, combine.clone()));
     for a in [&asset, &other] {
         StellarAssetClient::new(&env, a).mint(&alice, &1_000_000);
     }
     let vault = vault::Client::new(&env, &id);
     // SAFETY of 'static: the client only holds a clone of env and the address
     let vault: vault::Client<'static> = unsafe { core::mem::transmute(vault) };
-    let w = World { env, vault, id, verifiers, asset, other, owner, treasury, alice, relayer, recipient, attacker };
+    let w = World { env, vault, id, verifiers, combine, asset, other, owner, treasury, alice, relayer, recipient, attacker };
     w.env.ledger().set_timestamp(1_766_000_000);
     w
 }
@@ -780,7 +783,7 @@ fn interface_has_no_admin_withdraw_upgrade_owner_or_verifier_setter() {
         })
         .collect();
     fns.sort();
-    let expected = [
+    let mut expected = std::vec![
         "__constructor",
         "address_input",
         "asset",
@@ -789,6 +792,7 @@ fn interface_has_no_admin_withdraw_upgrade_owner_or_verifier_setter() {
         "collect_fees",
         "execute_change",
         "fee",
+        "history",
         "is_known_root",
         "is_seen",
         "is_spent",
@@ -798,14 +802,21 @@ fn interface_has_no_admin_withdraw_upgrade_owner_or_verifier_setter() {
         "lower_withdraw_fee",
         "next_index",
         "owner",
+        "prepare2",
         "queue_change",
         "root",
+        "settle2",
         "shield",
         "stage",
         "transfer",
         "unshield",
         "verifiers",
     ];
+    // the direct two-input send is in the testnet build only
+    if cfg!(feature = "direct-transfer2") {
+        expected.push("transfer2");
+        expected.sort();
+    }
     assert_eq!(fns, expected);
 }
 
@@ -851,7 +862,7 @@ fn constructor_checks_the_verifiers_and_fee() {
     let v = &w.verifiers;
     let deploy = |verifiers: vault::Verifiers, bps: u32| {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            e.register(vault::WASM, (w.owner.clone(), verifiers, bps, w.treasury.clone(), SVec::<vault::Limit>::new(e)))
+            e.register(vault::WASM, (w.owner.clone(), verifiers, bps, w.treasury.clone(), SVec::<vault::Limit>::new(e), w.combine.clone()))
         }))
         .is_ok()
     };
@@ -1152,4 +1163,34 @@ fn a_spent_note_stays_spent_after_its_flag_is_archived() {
     assert_eq!(w.try_transfer(&w.attacker, &Step::load("transfer_again")), Err(E::AlreadySpent as u32));
     assert_eq!(w.token(&w.asset).balance(&w.recipient), 0);
     w.assert_backed();
+}
+
+/// `keep` renews the tree, the instance and every listed asset's entry, including an asset
+/// listed after deploy through the notice, so an idle asset's limits never lapse.
+#[test]
+fn keep_renews_every_listed_asset() {
+    use soroban_sdk::testutils::storage::Persistent as _;
+    let w = world();
+    let e = &w.env;
+    let ttl = |a: &Address| {
+        e.as_contract(&w.id, || {
+            let key: SVec<Val> = SVec::from_array(e, [Symbol::new(e, "Asset").into_val(e), a.into_val(e)]);
+            e.storage().persistent().get_ttl(&key)
+        })
+    };
+    let third = e.register_stellar_asset_contract_v2(Address::generate(e)).address();
+    let change = vault::Change::DepositLimit(third.clone(), 1_000, 10_000);
+    w.vault.queue_change(&change);
+    e.ledger().set_timestamp(e.ledger().timestamp() + 3 * 24 * 60 * 60);
+    w.vault.execute_change(&change);
+    let assets = [w.asset.clone(), w.other.clone(), third];
+    // close to expiry: every entry is under the renewal threshold
+    let least = assets.iter().map(|a| ttl(a)).min().unwrap();
+    e.ledger().set_sequence_number(e.ledger().sequence() + least - 100);
+    let low: std::vec::Vec<u32> = assets.iter().map(|a| ttl(a)).collect();
+    w.vault.keep();
+    for (a, before) in assets.iter().zip(low) {
+        let after = ttl(a);
+        assert!(after > before + 1_000, "an asset entry was not renewed: {after} after {before}");
+    }
 }

@@ -58,14 +58,22 @@ pub const MAX_PART: u32 = 64_000;
 /// Most staged parts per proof.
 pub const MAX_PARTS: u32 = 4;
 /// Largest proof passed to a verifier (the verifier's own limit).
-pub const MAX_PROOF: u32 = 200_000;
+pub const MAX_PROOF: u32 = 300000;
 /// Largest payment message.
 pub const MAX_MEMO: u32 = 8_192;
 
-// TTLs in ledgers (about 5 seconds each).
+// TTLs in ledgers (about 5 seconds each). Mainnet: 120 days, the network's minimum for a new
+// persistent entry, renewed once under 30 days. The `testnet` feature keeps the values the
+// testnet vault was deployed with.
 const DAY: u32 = 17_280;
+#[cfg(not(feature = "testnet"))]
 const KEEP_THRESHOLD: u32 = 30 * DAY;
+#[cfg(not(feature = "testnet"))]
 const KEEP_TTL: u32 = 120 * DAY;
+#[cfg(feature = "testnet")]
+const KEEP_THRESHOLD: u32 = 500_000;
+#[cfg(feature = "testnet")]
+const KEEP_TTL: u32 = 1_000_000;
 /// A queued change must outlive its notice and grace period.
 const CHANGE_TTL: u32 = 18 * DAY;
 
@@ -133,6 +141,11 @@ pub enum Change {
 enum Key {
     Owner,
     Verifiers,
+    CombineVerifier,
+    RecordCount,
+    Head,
+    Record(BytesN<32>),
+    Prepared2(Address, BytesN<32>),
     Fee,
     Tree,
     Asset(Address),
@@ -140,6 +153,8 @@ enum Key {
     Seen(BytesN<32>),
     Change(BytesN<32>),
     Stage(Address, BytesN<32>, u32),
+    /// Every asset ever given limits, so `keep` can renew their entries.
+    Assets,
 }
 
 #[contracterror]
@@ -174,6 +189,20 @@ pub enum Error {
     WrongVerifier = 27,
     VerifierNotReady = 28,
     BadLimit = 29,
+    DuplicateInput = 30,
+    PreparedMissing = 31,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Combined {
+    #[topic]
+    pub nullifier0: BytesN<32>,
+    pub nullifier1: BytesN<32>,
+    pub payment: BytesN<32>,
+    pub change: BytesN<32>,
+    pub index: u32,
+    pub root: BytesN<32>,
 }
 
 // ───────────────────────────────────────────────────────────── events
@@ -427,12 +456,21 @@ fn check_limit_values(env: &Env, per_deposit: i128, total: i128) {
     ensure(env, per_deposit >= 0 && total >= 0, Error::BadLimit);
 }
 
+fn listed(env: &Env) -> Vec<Address> {
+    env.storage().instance().get(&Key::Assets).unwrap_or_else(|| Vec::new(env))
+}
+
 fn set_limit(env: &Env, asset: &Address, per_deposit: i128, total: i128) {
     check_limit_values(env, per_deposit, total);
     let mut s = asset_state(env, asset);
     s.per_deposit = per_deposit;
     s.total = total;
     save_asset(env, asset, &s);
+    let mut assets = listed(env);
+    if !assets.contains(asset) {
+        assets.push_back(asset.clone());
+        env.storage().instance().set(&Key::Assets, &assets);
+    }
     DepositLimitSet { asset: asset.clone(), per_deposit, total }.publish(env);
 }
 
@@ -462,7 +500,13 @@ impl GloamVault {
     /// (circuit 3) verifier contracts, each checked to be for its circuit and fully loaded.
     /// They can never change. `limits`: the assets listed at deploy; anything else is listed
     /// later through the 3-day notice.
-    pub fn __constructor(env: Env, owner: Address, verifiers: Verifiers, fee_bps: u32, fee_recipient: Address, limits: Vec<Limit>) {
+    pub fn __constructor(env: Env, owner: Address, verifiers: Verifiers, fee_bps: u32, fee_recipient: Address, limits: Vec<Limit>, combine_verifier: Address) {
+        let cv = VerifierClient::new(&env, &combine_verifier);
+        ensure(&env, cv.circuit() == 6, Error::WrongVerifier);
+        ensure(&env, cv.ready(), Error::VerifierNotReady);
+        env.storage().instance().set(&Key::CombineVerifier, &combine_verifier);
+        env.storage().instance().set(&Key::Head, &BytesN::from_array(&env, &[0u8; 32]));
+        env.storage().instance().set(&Key::RecordCount, &0u32);
         for (addr, id) in [(&verifiers.shield, 1u32), (&verifiers.transfer, 5), (&verifiers.unshield, 3)] {
             let v = VerifierClient::new(&env, addr);
             ensure(&env, v.circuit() == id, Error::WrongVerifier);
@@ -506,6 +550,7 @@ impl GloamVault {
         set_flag(&env, &Key::Seen(commitment.clone()));
         let (index, root) = insert(&env, &[&commitment]);
         keep_instance(&env);
+        record(&env, Record::Deposit(env.ledger().sequence(), index, root.clone(), commitment.clone(), from.clone(), asset.clone(), amount));
         Shielded { commitment, asset, amount, index, from, root }.publish(&env);
         index
     }
@@ -575,11 +620,54 @@ impl GloamVault {
         set_flag(&env, &Key::Seen(change.clone()));
         let (index, new_root) = insert(&env, &[&payment, &change]);
         keep_instance(&env);
+        record(&env, Record::Payment(env.ledger().sequence(), index, new_root.clone(), payment.clone(), change.clone(), soroban_sdk::vec![&env, nullifier.clone()], memo.clone()));
         Transferred { nullifier, payment: payment.clone(), change, index, root: new_root }.publish(&env);
         if !memo.is_empty() {
             PaymentMemo { commitment: payment, memo }.publish(&env);
         }
         index
+    }
+
+    /// Verify without spending. The receipt is scoped to this contract, caller,
+    /// all public inputs and the exact memo, and lasts one day (17,280 ledgers) on
+    /// every network: the entry's lifetime is extended to the deadline it records.
+    /// The proof binds the memo's word, so only the prover's own message can settle.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare2(env: Env, sender: Address, proof_hash: BytesN<32>, parts: u32,
+        tail: Bytes, root: BytesN<32>, nullifier0: BytesN<32>, nullifier1: BytesN<32>,
+        payment: BytesN<32>, change: BytesN<32>, memo: Bytes) {
+        let statement = combine_statement(&env, &root, &nullifier0, &nullifier1, &payment, &change, &memo);
+        sender.require_auth_for_args((proof_hash.clone(), parts, statement.clone()).into_val(&env));
+        check_combine(&env, &root, &nullifier0, &nullifier1, &payment, &change, &memo);
+        let proof = take_proof(&env, &sender, &proof_hash, parts, &tail);
+        let verifier: Address = env.storage().instance().get(&Key::CombineVerifier).unwrap();
+        let inputs = [root.to_array(), nullifier0.to_array(), nullifier1.to_array(), payment.to_array(),
+            change.to_array(), memo_word(&env, &memo)];
+        require_proof(&env, &verifier, &proof, &inputs);
+        let key = Key::Prepared2(sender, statement);
+        let expires = env.ledger().sequence().checked_add(DAY).unwrap();
+        env.storage().temporary().set(&key, &expires);
+        // Live through `expires`: a new temporary entry gets only the network's minimum
+        // lifetime (720 ledgers on testnet), so extend it whenever it is shorter than a day.
+        env.storage().temporary().extend_ttl(&key, DAY, DAY);
+        keep_instance(&env);
+    }
+
+    /// Consume a verified receipt and spend BOTH inputs in the same transaction.
+    /// Every state-dependent check is repeated; a competing spend wins or loses
+    /// as a whole. Failure rolls back the receipt removal and all tree writes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn settle2(env: Env, sender: Address, root: BytesN<32>,
+        nullifier0: BytesN<32>, nullifier1: BytesN<32>, payment: BytesN<32>,
+        change: BytesN<32>, memo: Bytes) -> u32 {
+        let statement = combine_statement(&env, &root, &nullifier0, &nullifier1, &payment, &change, &memo);
+        sender.require_auth_for_args((statement.clone(),).into_val(&env));
+        let key = Key::Prepared2(sender, statement);
+        let expires: u32 = env.storage().temporary().get(&key).unwrap_or(0);
+        ensure(&env, expires != 0 && env.ledger().sequence() <= expires, Error::PreparedMissing);
+        check_combine(&env, &root, &nullifier0, &nullifier1, &payment, &change, &memo);
+        env.storage().temporary().remove(&key);
+        apply_combine(env, nullifier0, nullifier1, payment, change, memo)
     }
 
     // ───────────────────────────────────────────────────────── cash out
@@ -625,6 +713,7 @@ impl GloamVault {
         let paid = amount - fee;
         token::TokenClient::new(&env, &asset).transfer(&env.current_contract_address(), &to, &paid);
         keep_instance(&env);
+        record(&env, Record::Withdrawal(env.ledger().sequence(), nullifier.clone(), asset.clone(), to.clone(), amount, fee));
         Unshielded { nullifier, asset, to, amount, fee }.publish(&env);
         paid
     }
@@ -764,11 +853,19 @@ impl GloamVault {
         BytesN::from_array(&env, &address_word(&env, &address))
     }
 
-    /// Extend the TTL of the vault's code, instance and tree (anyone can pay for it).
+    /// Extend the TTL of the vault's code, instance, tree and every listed asset's entry
+    /// (anyone can pay for it). History rows and spent or seen flags are renewed from outside,
+    /// with the network's own TTL extension.
     pub fn keep(env: Env) {
         keep_instance(&env);
         let p = env.storage().persistent();
         p.extend_ttl(&Key::Tree, KEEP_THRESHOLD, KEEP_TTL);
+        for asset in listed(&env).iter() {
+            let key = Key::Asset(asset);
+            if p.has(&key) {
+                p.extend_ttl(&key, KEEP_THRESHOLD, KEEP_TTL);
+            }
+        }
     }
 }
 
@@ -793,3 +890,164 @@ mod tests {
         }
     }
 }
+
+// Append exactly once per successful balance change. Contents match public events,
+// including the opaque encrypted memo. No witness, receive code or note secret.
+#[contracttype]
+#[derive(Clone)]
+pub enum Record {
+    Deposit(u32, u32, BytesN<32>, BytesN<32>, Address, Address, i128),
+    Payment(u32, u32, BytesN<32>, BytesN<32>, BytesN<32>, Vec<BytesN<32>>, Bytes),
+    Withdrawal(u32, BytesN<32>, Address, Address, i128, i128),
+}
+
+fn count(env: &Env) -> u32 {
+    env.storage().instance().get(&Key::RecordCount).unwrap_or(0)
+}
+
+fn head(env: &Env) -> BytesN<32> {
+    env.storage().instance().get(&Key::Head).unwrap()
+}
+
+// A sequence-number key changes between simulation and submission if any other
+// operation lands. Use a unique value already fixed by this operation instead.
+// The pointer and count live in the instance, always part of the footprint.
+fn record(env: &Env, entry: Record) {
+    let (tag, word) = match &entry {
+        Record::Deposit(_, _, _, commitment, ..) => (0u32, commitment),
+        Record::Payment(_, _, _, payment, ..) => (1u32, payment),
+        Record::Withdrawal(_, nullifier, ..) => (2u32, nullifier),
+    };
+    let id = env.crypto().sha256(&(tag, word.clone()).to_xdr(env)).to_bytes();
+    let key = Key::Record(id.clone());
+    let store = env.storage().persistent();
+    assert!(id != BytesN::from_array(env, &[0u8; 32]) && !store.has(&key));
+    store.set(&key, &(head(env), entry));
+    store.extend_ttl(&key, KEEP_THRESHOLD, KEEP_TTL);
+    env.storage().instance().set(&Key::Head, &id);
+    env.storage().instance().set(&Key::RecordCount, &count(env).checked_add(1).unwrap());
+}
+
+#[contractimpl]
+impl GloamVault {
+    /// Newest first. Start at zero. The returned cursor points to the next
+    /// older entry, or zero at genesis. No cursor authorizes a state change.
+    pub fn history(env: Env, start: BytesN<32>) -> (u32, BytesN<32>, Vec<Record>, BytesN<32>) {
+        let end = BytesN::from_array(&env, &[0u8; 32]);
+        let mut cursor = if start == end { head(&env) } else { start };
+        let mut page = Vec::new(&env);
+        while cursor != end && page.len() < 8 {
+            let (previous, entry): (BytesN<32>, Record) =
+                env.storage().persistent().get(&Key::Record(cursor)).unwrap();
+            page.push_back(entry);
+            cursor = previous;
+        }
+        (count(&env), Self::root(env), page, cursor)
+    }
+}
+
+// Helpers are outside the generated contract impl.
+fn combine_statement(env: &Env, root: &BytesN<32>, n0: &BytesN<32>, n1: &BytesN<32>,
+    payment: &BytesN<32>, change: &BytesN<32>, memo: &Bytes) -> BytesN<32> {
+    use soroban_sdk::xdr::ToXdr;
+    let memo_hash = env.crypto().keccak256(memo).to_bytes();
+    let encoded = (root.clone(), n0.clone(), n1.clone(), payment.clone(), change.clone(), memo_hash).to_xdr(env);
+    env.crypto().keccak256(&encoded).to_bytes()
+}
+fn check_combine(env: &Env, root: &BytesN<32>, nullifier0: &BytesN<32>, nullifier1: &BytesN<32>,
+    payment: &BytesN<32>, change: &BytesN<32>, memo: &Bytes) {
+        ensure(&env, memo.len() <= MAX_MEMO, Error::MemoTooLarge);
+        field_word(&env, &root);
+        field_word(&env, &nullifier0);
+        field_word(&env, &nullifier1);
+        ensure(&env, nullifier0 != nullifier1, Error::DuplicateInput);
+        check_new_commitment(&env, &payment);
+        check_new_commitment(&env, &change);
+        ensure(&env, payment != change, Error::DuplicateCommitment);
+        for n in [&nullifier0, &nullifier1] {
+            ensure(&env, !flag(&env, &Key::Spent((*n).clone())), Error::AlreadySpent);
+        }
+        ensure(&env, known_root(&env, root), Error::UnknownRoot);
+}
+fn apply_combine(env: Env, nullifier0: BytesN<32>, nullifier1: BytesN<32>,
+    payment: BytesN<32>, change: BytesN<32>, memo: Bytes) -> u32 {
+        for n in [&nullifier0, &nullifier1] {
+            set_flag(&env, &Key::Spent(n.clone()));
+        }
+        set_flag(&env, &Key::Seen(payment.clone()));
+        set_flag(&env, &Key::Seen(change.clone()));
+        let (index, new_root) = insert(&env, &[&payment, &change]);
+        keep_instance(&env);
+        record(&env, Record::Payment(env.ledger().sequence(), index, new_root.clone(), payment.clone(),
+            change.clone(), soroban_sdk::vec![&env, nullifier0.clone(), nullifier1.clone()], memo.clone()));
+        Combined { nullifier0, nullifier1, payment: payment.clone(), change, index, root: new_root }.publish(&env);
+        if !memo.is_empty() {
+            PaymentMemo { commitment: payment, memo }.publish(&env);
+        }
+        index
+}
+
+// The direct two-input send, in its own contract impl so that a build without the
+// `direct-transfer2` feature (the mainnet build) does not export it at all. The `testnet`
+// feature turns it on.
+#[cfg(feature = "direct-transfer2")]
+#[contractimpl]
+impl GloamVault {
+    /// The direct two-input send: verify and settle in one transaction. Testnet only: at the
+    /// expensive carry boundaries it uses over 95% of the 400M instruction limit, so a mainnet
+    /// build leaves it out (build without the `direct-transfer2` feature) and keeps only
+    /// `prepare2` and `settle2`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn transfer2(
+        env: Env,
+        sender: Address,
+        proof_hash: BytesN<32>,
+        parts: u32,
+        tail: Bytes,
+        root: BytesN<32>,
+        nullifier0: BytesN<32>,
+        nullifier1: BytesN<32>,
+        payment: BytesN<32>,
+        change: BytesN<32>,
+        memo: Bytes,
+    ) -> u32 {
+        let memo_hash = env.crypto().keccak256(&memo).to_array();
+        sender.require_auth_for_args((
+            proof_hash.clone(), parts, root.clone(), nullifier0.clone(),
+            nullifier1.clone(), payment.clone(), change.clone(), BytesN::from_array(&env, &memo_hash),
+        ).into_val(&env));
+        ensure(&env, memo.len() <= MAX_MEMO, Error::MemoTooLarge);
+        let r = field_word(&env, &root);
+        let n0 = field_word(&env, &nullifier0);
+        let n1 = field_word(&env, &nullifier1);
+        ensure(&env, nullifier0 != nullifier1, Error::DuplicateInput);
+        check_new_commitment(&env, &payment);
+        check_new_commitment(&env, &change);
+        ensure(&env, payment != change, Error::DuplicateCommitment);
+        for n in [&nullifier0, &nullifier1] {
+            ensure(&env, !flag(&env, &Key::Spent(n.clone())), Error::AlreadySpent);
+        }
+        ensure(&env, known_root(&env, &root), Error::UnknownRoot);
+        let proof = take_proof(&env, &sender, &proof_hash, parts, &tail);
+        let verifier: Address = env.storage().instance().get(&Key::CombineVerifier).unwrap();
+        let inputs = [r, n0, n1, payment.to_array(), change.to_array(), memo_word_of_hash(memo_hash)];
+        require_proof(&env, &verifier, &proof, &inputs);
+        for n in [&nullifier0, &nullifier1] {
+            set_flag(&env, &Key::Spent(n.clone()));
+        }
+        set_flag(&env, &Key::Seen(payment.clone()));
+        set_flag(&env, &Key::Seen(change.clone()));
+        let (index, new_root) = insert(&env, &[&payment, &change]);
+        keep_instance(&env);
+        record(&env, Record::Payment(env.ledger().sequence(), index, new_root.clone(), payment.clone(),
+            change.clone(), soroban_sdk::vec![&env, nullifier0.clone(), nullifier1.clone()], memo.clone()));
+        Combined { nullifier0, nullifier1, payment: payment.clone(), change, index, root: new_root }.publish(&env);
+        if !memo.is_empty() {
+            PaymentMemo { commitment: payment, memo }.publish(&env);
+        }
+        index
+    }
+}
+
+#[cfg(test)]
+mod combine_tests;

@@ -17,3 +17,9 @@ soroban-sdk = { version = "30.0.0", features = ["hazmat-crypto"] }
 soroban-sdk = { version = "30.0.0", features = ["hazmat-crypto", "testutils"] }
 sha3 = { version = "0.10", default-features = false }
 serde_json = "1"
+
+[features]
+# Testnet only: the direct two-input send (`transfer2`) and the deployed testnet's storage
+# lifetimes. The default build is the mainnet one and has neither.
+testnet = ["direct-transfer2"]
+direct-transfer2 = []

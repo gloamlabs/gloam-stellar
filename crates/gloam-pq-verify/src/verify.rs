@@ -13,6 +13,7 @@ pub enum Circuit {
     Shield,
     Transfer,
     Unshield,
+    Transfer2,
     /// The Stellar vault's private send: the transfer statement plus the payment message's
     /// word as a fifth public input (circuits/transfer_memo.circom).
     TransferMemo,
@@ -76,6 +77,7 @@ impl Circuit {
             Circuit::Shield => 1,
             Circuit::Transfer => 2,
             Circuit::Unshield => 3,
+            Circuit::Transfer2 => 6,
             Circuit::TransferMemo => 5,
         }
     }
@@ -84,6 +86,7 @@ impl Circuit {
             1 => Some(Circuit::Shield),
             2 => Some(Circuit::Transfer),
             3 => Some(Circuit::Unshield),
+            6 => Some(Circuit::Transfer2),
             5 => Some(Circuit::TransferMemo),
             _ => None,
         }
@@ -92,6 +95,7 @@ impl Circuit {
         match self {
             Circuit::Shield => Params { mu: 9, nu: 9, log_m: 2, log_k: 7, t: 86, log_n: 13, grind: 20, n_pub: 3 },
             Circuit::Transfer => Params { mu: 13, nu: 13, log_m: 5, log_k: 8, t: 85, log_n: 14, grind: 20, n_pub: 4 },
+            Circuit::Transfer2 => Params { mu: 14, nu: 14, log_m: 6, log_k: 8, t: 85, log_n: 14, grind: 20, n_pub: 6 },
             Circuit::Unshield => Params { mu: 13, nu: 13, log_m: 5, log_k: 8, t: 85, log_n: 14, grind: 20, n_pub: 5 },
             Circuit::TransferMemo => Params { mu: 13, nu: 13, log_m: 5, log_k: 8, t: 85, log_n: 14, grind: 20, n_pub: 5 },
         }
@@ -102,6 +106,7 @@ impl Circuit {
         match self {
             Circuit::Shield => hex32(b"92504eb73b56dade906b2bc961ecffb2bc615d2a959f386001a8aadee770e217"),
             Circuit::Transfer => hex32(b"07b1e92ba8e16ddc12847601879e27e890366db6183d189044fd8189f880103f"),
+            Circuit::Transfer2 => hex32(b"b88ffaa3917702a7c3fe33c7cbcf6ebcec04f0cc77520f068042c9388908ae1d"),
             Circuit::Unshield => hex32(b"a17d4bb3ba1fc736adb9a4203d263c3ccb23e2b1d764d3b5e85a6afeffe0b2ea"),
             // circuits/result.json, blob_keccak256
             Circuit::TransferMemo => hex32(b"d28b3ef13851b4f02db4f911b9b381fd5a15bb0ada564659cd800886d9d16eac"),
@@ -113,6 +118,7 @@ impl Circuit {
             Circuit::Shield => 54_464,
             Circuit::Transfer => 100_672,
             Circuit::Unshield => 103_168,
+            Circuit::Transfer2 => 118880,
             Circuit::TransferMemo => 100_704,
         }
     }
@@ -424,7 +430,7 @@ pub fn verify<H: Hasher>(hasher: &H, circuit: Circuit, blob: &[u8], proof: &[u8]
     }
     // opening
     let lam = [tr.challenge(), tr.challenge(), tr.challenge()];
-    let mut beta = [Fr::ONE; 40];
+    let mut beta = vec![Fr::ONE; rows_n];
     for (i, b) in beta[..rows_n].iter_mut().enumerate() {
         if i != p.row_r() {
             *b = tr.challenge();
@@ -510,7 +516,7 @@ pub fn verify<H: Hasher>(hasher: &H, circuit: Circuit, blob: &[u8], proof: &[u8]
         return Ok(());
     }
     let mut leaves: Vec<(usize, [u8; 32])> = Vec::with_capacity(idx.len());
-    let mut col = [Raw::ZERO; 40];
+    let mut col = vec![Raw::ZERO; rows_n];
     for &j in &idx {
         let leaf_at = rd.pos;
         rd.word()?; // salt
@@ -532,7 +538,7 @@ pub fn verify<H: Hasher>(hasher: &H, circuit: Circuit, blob: &[u8], proof: &[u8]
             pw = pw.square();
         }
         // BG*(eta) = sum_j bg_j eta^(k-1-j) = eta^(k-1) sum_j bg_j eta^-j
-        let bgs = horner(&bg, &eta_inv);
+        let bgs = Fr::eval(&bg, &eta_inv);
         let inner = bgs.mul_add_raw(&col[p.row_g()], &prod.mul_raw(&wsum));
         let rhs = eta_k.mul_add_raw(&col[p.row_m1()], &eta_k1.mul_add_raw(&inner, &col[p.row_m0()]));
         // H(eta) = rhs + z comb

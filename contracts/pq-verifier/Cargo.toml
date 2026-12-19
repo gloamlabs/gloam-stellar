@@ -10,6 +10,10 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 doctest = false
 
+[features]
+# The deployed testnet's storage lifetimes. The default build is the mainnet one.
+testnet = []
+
 [dependencies]
 soroban-sdk = { version = "30.0.0", features = ["alloc"] }
 gloam-pq-verify = { path = "../../crates/gloam-pq-verify" }
