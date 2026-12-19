@@ -145,9 +145,11 @@ The nested component grouping change only affects the row/column layout. Use
 `--raw-layout` as the third argument to measure the upstream layout unchanged.
 The exact blob-versus-R1CS check is mandatory for either layout.
 
-`vault.py` copies the default vault into the ignored experiment workspace, adds
+`vault.py` used to copy the default vault into the ignored experiment workspace and add
 the separately pinned verifier and `prepare2`, `settle2` entry points (and
-`transfer2` unless `--mainnet`), and keeps the existing one-input path, which
+`transfer2` unless `--mainnet`). Since 19 December that code is `contracts/gloam-vault`
+itself (see the top README, "Mainnet build"); `vault.py` now builds it and runs these
+tests. It keeps the existing one-input path, which
 uses the memo-bound transfer (circuit 5, `fixtures/transfer_memo.pqc`). Its host tests explicitly seed a synthetic starting tree; the
 network CLI instead makes real token deposits. Neither script edits the default
 contract source. The CLI scans the new `Combined` event and encrypted memos,

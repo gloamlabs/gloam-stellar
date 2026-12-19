@@ -86,6 +86,7 @@ struct World {
     vault: vault::Client<'static>,
     id: Address,
     verifiers: vault::Verifiers,
+    combine: Address,
     asset: Address,
     other: Address,
     owner: Address,
@@ -125,14 +126,16 @@ fn world() -> World {
     let [owner, treasury, alice, relayer, recipient, attacker] = core::array::from_fn(|_| Address::generate(&env));
     env.mock_all_auths();
     let limits = SVec::from_array(&env, [limit(&asset, 1_000_000, 10_000_000), limit(&other, 1_000_000, 10_000_000)]);
-    let id = env.register(vault::WASM, (owner.clone(), verifiers.clone(), FEE_BPS, treasury.clone(), limits));
+    // the two-input send's verifier (circuit 6), made after everything the fixtures' proofs name
+    let combine = deploy_verifier(&env, 6, "transfer2");
+    let id = env.register(vault::WASM, (owner.clone(), verifiers.clone(), FEE_BPS, treasury.clone(), limits, combine.clone()));
     for a in [&asset, &other] {
         StellarAssetClient::new(&env, a).mint(&alice, &1_000_000);
     }
     let vault = vault::Client::new(&env, &id);
     // SAFETY of 'static: the client only holds a clone of env and the address
     let vault: vault::Client<'static> = unsafe { core::mem::transmute(vault) };
-    let w = World { env, vault, id, verifiers, asset, other, owner, treasury, alice, relayer, recipient, attacker };
+    let w = World { env, vault, id, verifiers, combine, asset, other, owner, treasury, alice, relayer, recipient, attacker };
     w.env.ledger().set_timestamp(1_766_000_000);
     w
 }
@@ -780,7 +783,7 @@ fn interface_has_no_admin_withdraw_upgrade_owner_or_verifier_setter() {
         })
         .collect();
     fns.sort();
-    let expected = [
+    let mut expected = std::vec![
         "__constructor",
         "address_input",
         "asset",
@@ -789,6 +792,7 @@ fn interface_has_no_admin_withdraw_upgrade_owner_or_verifier_setter() {
         "collect_fees",
         "execute_change",
         "fee",
+        "history",
         "is_known_root",
         "is_seen",
         "is_spent",
@@ -798,14 +802,21 @@ fn interface_has_no_admin_withdraw_upgrade_owner_or_verifier_setter() {
         "lower_withdraw_fee",
         "next_index",
         "owner",
+        "prepare2",
         "queue_change",
         "root",
+        "settle2",
         "shield",
         "stage",
         "transfer",
         "unshield",
         "verifiers",
     ];
+    // the direct two-input send is in the testnet build only
+    if cfg!(feature = "direct-transfer2") {
+        expected.push("transfer2");
+        expected.sort();
+    }
     assert_eq!(fns, expected);
 }
 
@@ -851,7 +862,7 @@ fn constructor_checks_the_verifiers_and_fee() {
     let v = &w.verifiers;
     let deploy = |verifiers: vault::Verifiers, bps: u32| {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            e.register(vault::WASM, (w.owner.clone(), verifiers, bps, w.treasury.clone(), SVec::<vault::Limit>::new(e)))
+            e.register(vault::WASM, (w.owner.clone(), verifiers, bps, w.treasury.clone(), SVec::<vault::Limit>::new(e), w.combine.clone()))
         }))
         .is_ok()
     };

@@ -33,14 +33,20 @@ use soroban_sdk::{contract, contracterror, contractimpl, contracttype, panic_wit
 /// Bytes per stored blob part (under the 64 KiB ledger entry limit with room for the key).
 pub const BLOB_PART: u32 = 60_000;
 /// Largest proof accepted (the biggest real proofs are about 153 KB).
-pub const MAX_PROOF: u32 = 200_000;
+pub const MAX_PROOF: u32 = 300000;
 /// Largest staged part (one ledger entry).
 pub const MAX_PART: u32 = 64_000;
 /// How long staged parts live (temporary storage, in ledgers; about one day at 5 s).
 pub const STAGE_TTL: u32 = 17_280;
 /// TTL targets for the blob and the instance (persistent; about 180 days).
+#[cfg(not(feature = "testnet"))]
 const KEEP_TTL: u32 = 3_000_000;
+#[cfg(not(feature = "testnet"))]
 const KEEP_THRESHOLD: u32 = 2_073_600;
+#[cfg(feature = "testnet")]
+const KEEP_TTL: u32 = 1_000_000;
+#[cfg(feature = "testnet")]
+const KEEP_THRESHOLD: u32 = 500_000;
 
 #[contracttype]
 #[derive(Clone)]
@@ -78,11 +84,14 @@ const TRANSFER_MEMO_PARTS: [&[u8; 64]; 2] = [
     b"d0e24631dc298c6fd115b116331893e6e8e1ced39605d83617bf1567c5ee756b",
 ];
 
+const TRANSFER2_PARTS: [&[u8; 64]; 2] = [b"e16a49cd45e412c80959e64801db001c4fb45ea8024c334fc2ecbdf74455ce58", b"5c52fa1178cb7a3467a164744b81dfbca03e6545af94d9f09e19a219263ea93c"];
+
 pub fn part_digests(c: Circuit) -> &'static [&'static [u8; 64]] {
     match c {
         Circuit::Shield => &SHIELD_PARTS,
         Circuit::Transfer => &TRANSFER_PARTS,
         Circuit::Unshield => &UNSHIELD_PARTS,
+        Circuit::Transfer2 => &TRANSFER2_PARTS,
         Circuit::TransferMemo => &TRANSFER_MEMO_PARTS,
     }
 }

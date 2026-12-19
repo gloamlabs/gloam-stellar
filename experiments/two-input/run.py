@@ -97,54 +97,64 @@ fixtures = BUILD / "fixtures"
 run(cli, "fixtures", "transfer2", circuit / "transfer2.pqc", circuit / "transfer2.wtns", fixtures)
 run(cli, "bench", "transfer2", circuit / "transfer2.pqc", circuit / "transfer2.wtns", "3")
 
-# Build a separate copy of the Soroban verifier with the two-input circuit pinned as well.
-# No new circuit or increased proof limit is enabled in the ordinary build.
-soroban = BUILD / "soroban"
-soroban.mkdir(exist_ok=True)
-for file in ["Cargo.toml", "Cargo.lock"]:
-    shutil.copy2(ROOT / file, soroban / file)
-copy_sources(ROOT / ".cargo", soroban / ".cargo")
-copy_sources(ROOT / "crates/gloam-pq-verify", soroban / "crates/gloam-pq-verify")
-copy_sources(ROOT / "contracts/pq-verifier", soroban / "contracts/pq-verifier")
-patch(soroban / "Cargo.toml", [
-    ('members = ["crates/gloam-pq-verify", "contracts/pq-verifier", "contracts/pq-bench", "contracts/gloam-vault"]', 'members = ["crates/gloam-pq-verify", "contracts/pq-verifier"]'),
-])
 blob = (fixtures / "transfer2.pqc").read_bytes()
 digest = keccak256(blob).hex()
-part_digests = [keccak256(blob[i:i+60000]).hex() for i in range(0, len(blob), 60000)]
-patch(soroban / "crates/gloam-pq-verify/src/verify.rs", [
-    ("    Unshield,\n", "    Unshield,\n    Transfer2,\n"),
-    ("            Circuit::Unshield => 3,", f"            Circuit::Unshield => 3,\n            Circuit::Transfer2 => {CIRCUIT_ID},"),
-    ("            3 => Some(Circuit::Unshield),", f"            3 => Some(Circuit::Unshield),\n            {CIRCUIT_ID} => Some(Circuit::Transfer2),"),
-    ("            Circuit::Unshield => Params {", f"            Circuit::Transfer2 => Params {{ {RUST_PARAMS}, n_pub: {N_PUB} }},\n            Circuit::Unshield => Params {{"),
-    ("            Circuit::Unshield => hex32(", f'            Circuit::Transfer2 => hex32(b"{digest}"),\n            Circuit::Unshield => hex32('),
-    ("            Circuit::Unshield => 103_168,", f"            Circuit::Unshield => 103_168,\n            Circuit::Transfer2 => {len(blob)},"),
-    ("    let mut beta = [Fr::ONE; 40];", "    let mut beta = vec![Fr::ONE; rows_n];"),
-    ("    let mut col = [Raw::ZERO; 40];", "    let mut col = vec![Raw::ZERO; rows_n];"),
-])
-# Use the existing blocked polynomial evaluator for BG, preserving every field
-# operation's mathematical result and all proof parameters/checks. --horner is
-# retained for an exact reference comparison on the same fixtures.
-if "--horner" not in sys.argv[3:]:
-    patch(soroban / "crates/gloam-pq-verify/src/verify.rs", [
-        ("let bgs = horner(&bg, &eta_inv);", "let bgs = Fr::eval(&bg, &eta_inv);"),
+committed = (ROOT / "crates/gloam-pq-verify/src/verify.rs").read_text()
+if "Circuit::Transfer2" in committed:
+    # The committed verifier (crates/gloam-pq-verify, contracts/pq-verifier) already pins circuit 6.
+    # Check it pins this blob instead of patching a copy; measure with `make costs`.
+    assert f'Circuit::Transfer2 => hex32(b"{digest}")' in committed, "the committed verifier pins another transfer2 blob"
+    assert f"Circuit::Transfer2 => {len(blob)}," in committed, "the committed verifier pins another transfer2 size"
+    measurement = "see the committed verifier (make costs)"
+else:
+    # Build a separate copy of the Soroban verifier with the two-input circuit pinned as well.
+    # No new circuit or increased proof limit is enabled in the ordinary build.
+    soroban = BUILD / "soroban"
+    soroban.mkdir(exist_ok=True)
+    for file in ["Cargo.toml", "Cargo.lock"]:
+        shutil.copy2(ROOT / file, soroban / file)
+    copy_sources(ROOT / ".cargo", soroban / ".cargo")
+    copy_sources(ROOT / "crates/gloam-pq-verify", soroban / "crates/gloam-pq-verify")
+    copy_sources(ROOT / "contracts/pq-verifier", soroban / "contracts/pq-verifier")
+    patch(soroban / "Cargo.toml", [
+        ('members = ["crates/gloam-pq-verify", "contracts/pq-verifier", "contracts/pq-bench", "contracts/gloam-vault"]', 'members = ["crates/gloam-pq-verify", "contracts/pq-verifier"]'),
     ])
-parts_rust = ', '.join(f'b"{h}"' for h in part_digests)
-patch(soroban / "contracts/pq-verifier/src/lib.rs", [
-    ("pub const MAX_PROOF: u32 = 200_000;", f"pub const MAX_PROOF: u32 = {MAX_PROOF};"),
-    ("        if index >= 4 {", f"        if index >= {MAX_PARTS} {{"),
-    ("        if parts > 4 {", f"        if parts > {MAX_PARTS} {{"),
-    ("const KEEP_TTL: u32 = 3_000_000;", "const KEEP_TTL: u32 = 1_000_000;"),
-    ("const KEEP_THRESHOLD: u32 = 2_073_600;", "const KEEP_THRESHOLD: u32 = 500_000;"),
-    ("pub fn part_digests(c: Circuit)", f"const TRANSFER2_PARTS: [&[u8; 64]; {len(part_digests)}] = [{parts_rust}];\n\npub fn part_digests(c: Circuit)"),
-    ("        Circuit::Unshield => &UNSHIELD_PARTS,", "        Circuit::Unshield => &UNSHIELD_PARTS,\n        Circuit::Transfer2 => &TRANSFER2_PARTS,"),
-])
-copy_sources(fixtures, soroban / "fixtures")
-tests = soroban / "contracts/pq-verifier/tests"
-tests.mkdir(exist_ok=True)
-shutil.copy2(HERE / "meter.rs", tests / "meter.rs")
-run("stellar", "contract", "build", "--package", "gloam-pq-verifier", cwd=soroban)
-run("cargo", "test", "--release", "-p", "gloam-pq-verifier", "--test", "meter", "--", "--nocapture", "--test-threads", "1", cwd=soroban)
+    part_digests = [keccak256(blob[i:i+60000]).hex() for i in range(0, len(blob), 60000)]
+    patch(soroban / "crates/gloam-pq-verify/src/verify.rs", [
+        ("    Unshield,\n", "    Unshield,\n    Transfer2,\n"),
+        ("            Circuit::Unshield => 3,", f"            Circuit::Unshield => 3,\n            Circuit::Transfer2 => {CIRCUIT_ID},"),
+        ("            3 => Some(Circuit::Unshield),", f"            3 => Some(Circuit::Unshield),\n            {CIRCUIT_ID} => Some(Circuit::Transfer2),"),
+        ("            Circuit::Unshield => Params {", f"            Circuit::Transfer2 => Params {{ {RUST_PARAMS}, n_pub: {N_PUB} }},\n            Circuit::Unshield => Params {{"),
+        ("            Circuit::Unshield => hex32(", f'            Circuit::Transfer2 => hex32(b"{digest}"),\n            Circuit::Unshield => hex32('),
+        ("            Circuit::Unshield => 103_168,", f"            Circuit::Unshield => 103_168,\n            Circuit::Transfer2 => {len(blob)},"),
+        ("    let mut beta = [Fr::ONE; 40];", "    let mut beta = vec![Fr::ONE; rows_n];"),
+        ("    let mut col = [Raw::ZERO; 40];", "    let mut col = vec![Raw::ZERO; rows_n];"),
+    ])
+    # Use the existing blocked polynomial evaluator for BG, preserving every field
+    # operation's mathematical result and all proof parameters/checks. --horner is
+    # retained for an exact reference comparison on the same fixtures.
+    if "--horner" not in sys.argv[3:]:
+        patch(soroban / "crates/gloam-pq-verify/src/verify.rs", [
+            ("let bgs = horner(&bg, &eta_inv);", "let bgs = Fr::eval(&bg, &eta_inv);"),
+        ])
+    parts_rust = ', '.join(f'b"{h}"' for h in part_digests)
+    patch(soroban / "contracts/pq-verifier/src/lib.rs", [
+        ("pub const MAX_PROOF: u32 = 200_000;", f"pub const MAX_PROOF: u32 = {MAX_PROOF};"),
+        ("        if index >= 4 {", f"        if index >= {MAX_PARTS} {{"),
+        ("        if parts > 4 {", f"        if parts > {MAX_PARTS} {{"),
+        ("const KEEP_TTL: u32 = 3_000_000;", "const KEEP_TTL: u32 = 1_000_000;"),
+        ("const KEEP_THRESHOLD: u32 = 2_073_600;", "const KEEP_THRESHOLD: u32 = 500_000;"),
+        ("pub fn part_digests(c: Circuit)", f"const TRANSFER2_PARTS: [&[u8; 64]; {len(part_digests)}] = [{parts_rust}];\n\npub fn part_digests(c: Circuit)"),
+        ("        Circuit::Unshield => &UNSHIELD_PARTS,", "        Circuit::Unshield => &UNSHIELD_PARTS,\n        Circuit::Transfer2 => &TRANSFER2_PARTS,"),
+    ])
+    copy_sources(fixtures, soroban / "fixtures")
+    tests = soroban / "contracts/pq-verifier/tests"
+    tests.mkdir(exist_ok=True)
+    shutil.copy2(HERE / "meter.rs", tests / "meter.rs")
+    run("stellar", "contract", "build", "--package", "gloam-pq-verifier", cwd=soroban)
+    run("cargo", "test", "--release", "-p", "gloam-pq-verifier", "--test", "meter", "--", "--nocapture", "--test-threads", "1", cwd=soroban)
+
+    measurement = json.loads((soroban / "meter.json").read_text())
 
 manifest = {
     "purpose": "Separate testnet prototype; no default vault or production integration",
@@ -161,7 +171,7 @@ manifest = {
     "blob_bytes": len(blob),
     "proof_bytes": (fixtures / "transfer2.proof").stat().st_size,
     "params": {**PARAMS, "n_pub": N_PUB},
-    "measurement": json.loads((soroban / "meter.json").read_text()),
+    "measurement": measurement,
     "witness_checks": json.loads((circuit / "witness-checks.json").read_text())["checks"],
 }
 (BUILD / "result.json").write_text(json.dumps(manifest, indent=2) + "\n")
