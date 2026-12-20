@@ -19,9 +19,9 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        legacy: ["0", "1"]
+        vault: ["app", "previous", "legacy"]
     env:
-      STELLAR_LEGACY: ${{ matrix.legacy }}
+      STELLAR_VAULT: ${{ matrix.vault }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:

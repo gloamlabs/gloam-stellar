@@ -5,6 +5,9 @@
 #
 #   make build && tools/testnet.sh            # everything
 #   tools/testnet.sh verify                   # only the proofs, on contracts already deployed
+#   tools/testnet.sh rehearse                 # one verifier per vault circuit (1, 5, 3, 6) from the
+#                                             # current build, IDs to $OUT/verifiers.json
+#                                             # (tools/rehearse-testnet.sh)
 #
 # Each transaction's hash, resources and fee go to testnet/<step>.json (from the network).
 set -euo pipefail
@@ -13,7 +16,8 @@ cd "$(dirname "$0")/.."
 NET=testnet
 ID=${GLOAM_STELLAR_ID:-gloam-stellar-pq-probe}
 WASM=target/wasm32v1-none/release/gloam_pq_verifier.wasm
-OUT=testnet
+OUT=${GLOAM_TESTNET_OUT:-testnet}
+ALIAS=${GLOAM_TESTNET_ALIAS:-pq}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$OUT"
@@ -55,11 +59,11 @@ deploy() {
   code=$(shasum -a 256 "$WASM" | cut -d' ' -f1)
   send upload stellar contract upload --wasm "$WASM" --source "$ID" --network "$NET"
   send "deploy-$name" stellar contract deploy --wasm-hash "$code" --source "$ID" --network "$NET" \
-    --alias "pq-$name" -- --circuit "$id"
+    --alias "$ALIAS-$name" -- --circuit "$id"
   split -b 60000 -a 1 "fixtures/$name.pqc" "$TMP/$name.part."
   local i=0 f
   for f in "$TMP/$name.part."*; do
-    send "load-$name-$i" stellar contract invoke --id "pq-$name" --source "$ID" --network "$NET" \
+    send "load-$name-$i" stellar contract invoke --id "$ALIAS-$name" --source "$ID" --network "$NET" \
       -- load --index "$i" --part-file-path "$f"
     i=$((i + 1))
   done
@@ -97,6 +101,21 @@ case "${1:-all}" in
     verify
     ;;
   verify) verify ;;
-  *) echo "usage: $0 [all|verify]" >&2; exit 2 ;;
+  rehearse)
+    deploy 1 shield
+    deploy 5 transfer_memo
+    deploy 3 unshield
+    deploy 6 transfer2
+    {
+      printf '{\n  "network": "testnet",\n  "verifier_code_hash": "%s",\n' "$(shasum -a 256 "$WASM" | cut -d' ' -f1)"
+      printf '  "shield": "%s",\n' "$(stellar contract alias show "$ALIAS-shield" --network "$NET")"
+      printf '  "transfer": "%s",\n' "$(stellar contract alias show "$ALIAS-transfer_memo" --network "$NET")"
+      printf '  "unshield": "%s",\n' "$(stellar contract alias show "$ALIAS-unshield" --network "$NET")"
+      printf '  "combine": "%s"\n}\n' "$(stellar contract alias show "$ALIAS-transfer2" --network "$NET")"
+    } >"$OUT/verifiers.json"
+    cat "$OUT/verifiers.json"
+    exit 0
+    ;;
+  *) echo "usage: $0 [all|verify|rehearse]" >&2; exit 2 ;;
 esac
 python3 tools/testnet_report.py "$OUT"

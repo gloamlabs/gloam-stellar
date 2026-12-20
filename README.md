@@ -26,6 +26,45 @@ circuit, one instance per circuit.
 - `make mainnet` builds both, checks the vault's interface and writes the hashes, versions and
   commit to `deploy/mainnet/build.json`. A deploy uploads exactly those files.
 
+`make rehearse-testnet` (tools/rehearse-testnet.sh) runs the mainnet build on testnet: four
+fresh verifiers from the mainnet verifier build, then the one-input flow (shield, private send,
+secure, take back, cash out, fees) and the two-input flow (two deposits, `prepare2`, `settle2`,
+both outputs cashed out), each on a fresh vault from the mainnet vault build. The first
+rehearsal, on 20 December (testnet/rehearsal/2026-12-19T23-13-52Z), completed both flows with
+vault `a063ff2b…` and verifier `e4f30cfc…`. A replayed two-input proof is refused for its
+existing outputs and a replayed settlement for its consumed receipt.
+
+The app's testnet vault is now that build: `CA27TNJS…` ([app-testnet.json](experiments/two-input/app-testnet.json),
+ledger 6339826), on the rehearsal's verifiers, with the previous app vault's caps (10 per
+deposit, 100 in all, per asset) and no fee. The app opens a backup for an earlier vault
+withdrawal only.
+
+### What an operation costs
+
+Most of a payment's fee is storage rent. Every operation writes new persistent entries (the
+journal row with its encrypted memos, the commitment and nullifier markers), and the vault keeps
+them for `KEEP_TTL`. Mainnet requires 120 days for any new persistent entry
+(`min_persistent_ttl` 2,073,600), so the mainnet build keeps them exactly that long. Rent per
+byte follows the network's live Soroban state size against its target.
+
+Fees charged on testnet, in XLM, from the one-input runs in `testnet/vault`:
+
+| Operation | 17 Dec, testnet build | 20 Dec, testnet build | 20 Dec, mainnet build |
+| --- | ---: | ---: | ---: |
+| Shield | 0.084 | 0.332 | 0.583 |
+| Private send | 0.062 | 1.611 | 3.269 |
+| Cash out | 0.045 | 0.267 | 0.503 |
+
+The same code cost far more on 20 December than on 17 December: testnet's rent rate rose
+(about 6.27 GB of live state against its 7 GB target). The mainnet build roughly doubles the
+testnet build because its entries live 120 days instead of up to 1,000,000 ledgers.
+
+Mainnet on 20 December held about 1.72 GB against a 3 GB target, which puts its rent at the
+network floor, about a seventh of testnet's rate. On that basis a mainnet private send would
+cost about 0.5 XLM and a shield or cash out about 0.1. The rate starts rising once mainnet state
+passes about 2 GB and is ten times the floor at 3 GB. The encrypted memos in the journal are
+most of the bytes; moving them out of contract storage is the main lever if mainnet rent rises.
+
 No mainnet deployment exists, and none should happen before an independent review of this
 code.
 
@@ -81,7 +120,7 @@ The memo-bound transfer verifier is `CCDVQVRCZA3LNAOCKIDIRHFPLNNW5U3OW3WJQRKOWMK
 (circuit 6), both from the experiment's verifier build. Against the morning's one-input
 run on the earlier code, the shield's charged fee went from 0.0814 to 0.0788 XLM and the
 private send's from 0.0649 to 0.0600 XLM, each writing one entry fewer. The private send
-declared 341,904,941 instructions (85.5% of the limit). The hardened [app testnet vault](experiments/two-input/app-testnet.json) uses both new verifiers. The prior vault remains available for withdrawals.
+declared 341,904,941 instructions (85.5% of the limit). The hardened app testnet vault of 17 December ([previous-testnet.json](experiments/two-input/previous-testnet.json)) uses both new verifiers. The prior vault remains available for withdrawals.
 
 ## Vault result, 16 December 2026
 

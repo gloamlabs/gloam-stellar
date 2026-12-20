@@ -2,11 +2,13 @@
 """Build the vault and the verifier from this commit and record what a deploy must match.
 
     python3 tools/mainnet_build.py            the mainnet build: writes deploy/mainnet/build.json
-    python3 tools/mainnet_build.py --testnet  the same source with the `testnet` feature: checks it
-                                              gives the code deployed on testnet
-                                              (experiments/two-input/app-testnet.json). It fails
-                                              once the source moves past the testnet deployment:
-                                              redeploy testnet before mainnet.
+    python3 tools/mainnet_build.py --testnet  the same source with the `testnet` feature, against
+                                              the 17 December app vault
+                                              (experiments/two-input/previous-testnet.json):
+                                              equal at a98cb22 only, since keep() changed
+
+The mainnet build also says whether the testnet app vault (experiments/two-input/app-testnet.json,
+deployed by tools/client/src/deploy-app-testnet.ts) runs it.
 
 The mainnet vault must not export the direct two-input send (`transfer2`), only the prepared
 path (`prepare2`, `settle2`). One verifier build serves every circuit (1, 3, 5 and 6), one
@@ -58,13 +60,12 @@ for needed in ["shield", "transfer", "prepare2", "settle2", "unshield", "history
     assert needed in exported, f"the vault does not export {needed}"
 
 if TESTNET:
-    deployed = json.loads((ROOT / "experiments/two-input/app-testnet.json").read_text())
+    deployed = json.loads((ROOT / "experiments/two-input/previous-testnet.json").read_text())
     assert "transfer2" in exported, "the testnet build exports the direct two-input send"
     print(f"vault    {vault_hash} (testnet {deployed['code_hash']})")
     print(f"verifier {verifier_hash} (testnet {deployed['verifier_code_hash']})")
     if vault_hash != deployed["code_hash"] or verifier_hash != deployed["verifier_code_hash"]:
-        sys.exit("Testnet runs older code than this source (a98cb22 was the last that matched). Deploy this\n"
-                 "build to testnet and update app-testnet.json, then run it there before any mainnet deploy.")
+        sys.exit("Not the 17 December testnet code: a98cb22 is the last commit that gives it.")
     print("Same code as the testnet deployment.")
     sys.exit(0)
 
@@ -85,5 +86,12 @@ dest = ROOT / "deploy/mainnet/build.json"
 dest.parent.mkdir(parents=True, exist_ok=True)
 dest.write_text(json.dumps(record, indent=2) + "\n")
 print(json.dumps(record, indent=2))
+app_file = ROOT / "experiments/two-input/app-testnet.json"
+app = json.loads(app_file.read_text()) if app_file.exists() else {}
+if (app.get("code_hash"), app.get("verifier_code_hash")) == (vault_hash, verifier_hash):
+    print(f"The testnet app vault {app['contract']} runs this build.")
+else:
+    print("The testnet app vault runs other code: rehearse this build (make rehearse-testnet) and deploy it there first.",
+          file=sys.stderr)
 if dirty:
     print("Built from uncommitted changes: commit, then build again before a deploy.", file=sys.stderr)

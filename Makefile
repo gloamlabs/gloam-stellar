@@ -1,4 +1,4 @@
-.PHONY: mainnet testnet-build build test costs vault-costs vault-fixtures client-test bench counts fees kernels poseidon testnet vault-testnet
+.PHONY: mainnet testnet-build rehearse-testnet build test costs vault-costs vault-fixtures client-test bench counts fees kernels poseidon testnet vault-testnet
 
 # The mainnet vault and verifier from this commit, checked (no direct two-input send) and
 # recorded in deploy/mainnet/build.json with their hashes. Nothing is deployed.
@@ -8,6 +8,10 @@ mainnet:
 # The same source with the `testnet` feature: must give the code deployed on testnet.
 testnet-build:
 	python3 tools/mainnet_build.py --testnet
+
+# The mainnet build on testnet: fresh verifiers, then both payment flows with real proofs.
+rehearse-testnet:
+	tools/rehearse-testnet.sh
 
 # The contract tests load the built wasm (contractimport), so build first.
 build:
