@@ -34,6 +34,7 @@ OUT=${GLOAM_DEPLOY_OUT:-deploy/$NET/run-$(date -u +%Y-%m-%dT%H-%M-%SZ)}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
 
 say() { echo "$*" >&2; }
 die() { echo "Stopped: $*" >&2; exit 1; }
@@ -97,30 +98,41 @@ print(json.dumps(out, separators=(",", ":")))
 EOF
 ) || die "config: bad limits"
 
-# Each listed asset is the token the config names (its contract's own name, read from the network).
-python3 - "$CONFIG" <<'EOF' >"$TMP/assets"
+# Each listed asset is the Stellar asset contract of the code:issuer the config names (its id is
+# derived from that, so no other contract can stand in), with the decimals the token reports.
+python3 - "$CONFIG" <<'EOF2' >"$TMP/assets"
 import json, sys
 for l in json.load(open(sys.argv[1]))["limits"]:
-    print(l["asset"], l["name"])
-EOF
-while read -r ASSET NAME; do
+    print(l["asset"], l["name"], l["decimals"])
+EOF2
+while read -r ASSET NAME DECIMALS; do
+  WANT=$(stellar contract id asset --asset "$NAME" "${NETARGS[@]}" 2>/dev/null) || die "cannot derive the asset contract for $NAME"
+  [ "$ASSET" = "$WANT" ] || die "asset $ASSET is not the asset contract of $NAME ($WANT)"
   GOT=$(stellar contract invoke --id "$ASSET" --source-account "$SRC" "${NETARGS[@]}" --send no -- name 2>/dev/null | tr -d '"')
   [ "$GOT" = "$NAME" ] || die "asset $ASSET is \"$GOT\", the config says \"$NAME\""
+  GOT=$(stellar contract invoke --id "$ASSET" --source-account "$SRC" "${NETARGS[@]}" --send no -- decimals 2>/dev/null)
+  [ "$GOT" = "$DECIMALS" ] || die "asset $NAME has $GOT decimals, the config says $DECIMALS"
 done <"$TMP/assets"
 
 # Nobody holding one key can act as the owner: two or more signers, each below the medium
-# threshold (what Soroban checks for an account's authorization). A contract owner is a
-# smart account and is checked by whoever reviews its code.
+# threshold (what Soroban checks for an account's authorization), and together able to reach
+# the medium and high thresholds, so the owner can still sign. A contract owner is a smart
+# account and is checked by whoever reviews its code.
 owner_check() {
   [[ "$OWNER" == C* ]] && { say "owner is a contract account: review its signing rules separately"; return 0; }
   curl -sf "$HORIZON/accounts/$OWNER" -o "$TMP/owner.json" || { say "owner account $OWNER not found on $NET"; return 1; }
   python3 - "$TMP/owner.json" <<'EOF'
 import json, sys
 a = json.load(open(sys.argv[1]))
-med = a["thresholds"]["med_threshold"]
+t = a["thresholds"]
+med, high = t["med_threshold"], t["high_threshold"]
 signers = [s for s in a["signers"] if s["weight"] > 0]
 top = max(s["weight"] for s in signers)
-print(f"owner: {len(signers)} signers, largest weight {top}, medium threshold {med}", file=sys.stderr)
+total = sum(s["weight"] for s in signers)
+print(f"owner: {len(signers)} signers, weights {total} in all (largest {top}), thresholds medium {med} high {high}", file=sys.stderr)
+if total < max(med, high):
+    print("owner: its signers together cannot reach its thresholds, so it could never sign", file=sys.stderr)
+    sys.exit(1)
 sys.exit(0 if len(signers) >= 2 and top < med else 1)
 EOF
 }
@@ -128,7 +140,7 @@ if ! owner_check; then
   if [ "$NET" = testnet ] && [ "${GLOAM_ALLOW_SINGLE_KEY_OWNER:-}" = 1 ]; then
     say "owner is a single key: allowed on testnet only"
   else
-    die "one key alone can act for the owner $OWNER (set up its signers first)"
+    die "the owner $OWNER must need two or more of its keys, and be able to sign (set up its signers first)"
   fi
 fi
 
@@ -139,7 +151,16 @@ send() {
   for try in 1 2 3; do
     if "$@" >"$OUT/$step.out" 2>"$log"; then break; fi
     hash=$(grep -o 'Signing transaction: [0-9a-f]*' "$log" | tail -1 | cut -d' ' -f3 || true)
-    if [ -n "$hash" ] && stellar tx fetch result --hash "$hash" "${NETARGS[@]}" 2>/dev/null | grep -q 'tx_success'; then break; fi
+    if [ -n "$hash" ]; then
+      # It was signed and maybe submitted: wait until it has landed or can no longer land
+      # (past its time bound) before sending again, so a slow deploy is never made twice.
+      local wait landed=""
+      for wait in $(seq 1 18); do
+        if stellar tx fetch result --hash "$hash" "${NETARGS[@]}" >"$TMP/result" 2>/dev/null; then landed=1; break; fi
+        sleep 5
+      done
+      if [ -n "$landed" ] && grep -q 'tx_success' "$TMP/result"; then break; fi
+    fi
     say "  $step: try $try failed: $(tail -1 "$log")"
     cp "$log" "$OUT/$step.err"
     [ "$try" = 3 ] && die "$step did not go through (see $OUT/$step.err)"
@@ -181,6 +202,8 @@ verifier() {
       i=$((i + 1))
     done
   fi
+  stellar contract fetch --id "$id" "${NETARGS[@]}" -o "$TMP/$name.wasm" 2>/dev/null || die "cannot fetch the code of $name ($id)"
+  [ "$(shasum -a 256 "$TMP/$name.wasm" | cut -d' ' -f1)" = "$VERIFIER_SHA" ] || die "$name ($id) does not run the recorded verifier build"
   [ "$(read_call "$id" circuit)" = "$circuit" ] || die "$name is not circuit $circuit"
   [ "$(read_call "$id" ready)" = true ] || die "$name is not fully loaded"
   say "verifier $name (circuit $circuit): $id, loaded"
@@ -219,5 +242,5 @@ json.dump(d, open(os.path.join(out, "deployment.json"), "w"), indent=2)
 print(json.dumps(d, indent=2))
 EOF
 say "Checking the deployment read-only"
-( cd tools/client && node src/check-deployment.ts "../../$OUT/deployment.json" ${GLOAM_MAINNET_RPC:+--rpc "$GLOAM_MAINNET_RPC"} )
+( cd tools/client && node src/check-deployment.ts "$OUT/deployment.json" ${GLOAM_MAINNET_RPC:+--rpc "$GLOAM_MAINNET_RPC"} )
 say "Deployed: $OUT/deployment.json"

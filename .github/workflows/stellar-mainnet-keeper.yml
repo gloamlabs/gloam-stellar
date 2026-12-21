@@ -6,8 +6,9 @@ name: Stellar mainnet keeper
 #
 # Needs: repository variable GLOAM_MAINNET_RPC (an RPC endpoint) and secret
 # STELLAR_KEEPER_SECRET (an account that only pays rent; it has no role in the vault). Rent is
-# about 180 XLM every three months at today's rates; the keeper stops on its own above 150 XLM
-# per transaction or 500 XLM per run.
+# about 180 XLM every three months at today's rates. The keeper renews 15 days before the
+# vault would charge a user for it, skips a batch above 150 XLM and stops a run at 500 XLM; any
+# of those, or an archived entry, turns the run red.
 
 on:
   schedule:
@@ -50,9 +51,13 @@ jobs:
         env:
           STELLAR_KEEPER_SECRET: ${{ secrets.STELLAR_KEEPER_SECRET }}
         run: |
-          set -euo pipefail
-          node src/keeper.ts ../../deploy/mainnet/deployment.json --renew | tee "$RUNNER_TEMP/keeper.json"
-          jq -r '"\(.entries) entries, \(.records) journal records; least time left before renewal: \(.leastDaysLeft) days."' "$RUNNER_TEMP/keeper.json" >> "$GITHUB_STEP_SUMMARY"
+          set -uo pipefail
+          node src/keeper.ts ../../deploy/mainnet/deployment.json --renew > "$RUNNER_TEMP/keeper.json"
+          code=$?
+          cat "$RUNNER_TEMP/keeper.json"
+          jq -r '"\(.entries) entries, \(.records) journal records; least time left: \(.leastDaysLeft) days; archived: \(.archived | length)."' "$RUNNER_TEMP/keeper.json" >> "$GITHUB_STEP_SUMMARY" || true
+          [ "$code" = 0 ] || echo "The keeper reported a problem (see the log): an archived entry, a skipped batch or a failed read or send." >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
       - name: Check the deployment
-        if: steps.deployed.outputs.yes
+        if: always() && steps.deployed.outputs.yes
         run: node src/check-deployment.ts ../../deploy/mainnet/deployment.json
