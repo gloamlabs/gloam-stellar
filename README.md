@@ -6,6 +6,80 @@ are built locally from the Gloam circuits and checked by pinned verifier contrac
 
 Status: prototype, running on Stellar testnet. No external review; no mainnet deployment.
 
+## Deploying to mainnet
+
+`tools/deploy.sh mainnet` deploys the recorded build with the owner, fee and deposit limits in
+[deploy/mainnet/config.json](deploy/mainnet/config.json), then checks the result. Nothing in
+the repository holds a key: the payer is the deployer's own Stellar CLI identity (or a Ledger,
+with `GLOAM_DEPLOY_SIGN=--sign-with-ledger`), and it only pays. The vault's owner and fee
+recipient come from the config; the verifiers have no owner.
+
+It stops before sending anything unless:
+
+- `deploy/mainnet/build.json` is clean, the two `.wasm` files hash to it, the config pins the
+  same hashes, and the vault has no direct `transfer2`;
+- the config has an owner, a fee recipient, a fee of 0 to 100 basis points and a deposit
+  limit for each asset, and each asset is the Stellar asset contract of the code and issuer the
+  config gives, with the decimals it reports (Circle's USDC is `CCW67TSZ…JMI75`, named
+  `USDC:GA5ZSEJY…KZVN`);
+- the owner is an account no single key can act for (two or more signers, each below the
+  medium threshold, together reaching its thresholds) or a contract account;
+- every verifier runs the recorded verifier code before the vault is given it;
+- `GLOAM_MAINNET_CONFIRM` is `deploy <vault sha, first 8> <verifier sha, first 8>`.
+
+It then uploads the verifier code, deploys and fills the four verifiers (circuits 1, 5, 3, 6),
+uploads the vault code, deploys the vault and writes `deployment.json` in its output folder.
+Each finished step is recorded there, so a run that stops can be continued with the same
+`GLOAM_DEPLOY_OUT`.
+
+```sh
+make mainnet
+GLOAM_MAINNET_RPC=<rpc> GLOAM_DEPLOY_SOURCE=<identity> \
+GLOAM_MAINNET_CONFIRM="deploy a063ff2b e4f30cfc" tools/deploy.sh mainnet
+```
+
+`tools/deploy.sh testnet` runs the same script on testnet with a throwaway Friendbot account.
+On 21 December it deployed the mainnet build with a two-of-two owner
+(testnet/deploy-kit/2026-12-21T19-06-33Z, vault `CC67A7AU…`); with a single-key owner it stopped before
+sending anything.
+
+After a deploy:
+
+- `node src/check-deployment.ts <deployment.json>` (in tools/client) checks, read-only, that
+  every contract runs the recorded code, each verifier is its circuit and fully loaded, the
+  vault's owner, fee, verifiers (the two-input one read from the vault's own storage, since no
+  function returns it) and limits are the deployed ones, and nothing is close to archival.
+- `node src/keeper.ts <deployment.json> [--renew]` lists every entry the vault and its
+  verifiers depend on (code, instances, blobs, tree, assets, journal records, spent and seen
+  flags) and extends any under 45 days to 120 (`--min-days` changes the mark). The vault renews
+  its own code, tree and assets inside a user's call once they are under 30 days, so the keeper
+  goes first and no user pays that. It renews the code, instances, blobs, tree and assets before
+  reading the journal, and nothing that goes wrong with one part (a payment landing during the
+  read, an archived entry, a batch over the cap) stops the rest; the run then exits 1. It pays
+  from `STELLAR_KEEPER_SECRET`, an account with no role in the vault, skips a batch above
+  150 XLM and stops a run at 500 XLM. At today's mainnet rent a full renewal is about 180 XLM every
+  three months: the verifier code about 80, the vault code about 50, the four circuit blobs
+  (377 KB) about 47. On testnet it renewed an entry of the deployment above to 120 days.
+- [stellar-mainnet-keeper.yml](.github/workflows/stellar-mainnet-keeper.yml) runs both daily
+  once `deploy/mainnet/deployment.json` is committed, with the repository variable
+  `GLOAM_MAINNET_RPC` and the secret `STELLAR_KEEPER_SECRET`.
+
+A second review on 21 December (of 6429a16: the mainnet build and this kit) found no way for
+anyone to take funds. It found four things, fixed here: the check could not see the vault's
+two-input verifier, so a vault built with another contract answering "circuit 6, ready" passed
+(now read from the vault's storage, and the script checks every verifier's code before the
+vault is given it); the keeper's 30-day mark matched the vault's, so the first user after it
+could pay the vault's renewal (now 45 days); the keeper stopped the whole run on routine events
+(now it carries on and reports); and the owner check accepted signers that could never reach
+the account's thresholds (now refused). The script also derives each asset's contract id from
+its code and issuer, reads its decimals from the token, and waits out an unconfirmed send
+before sending again. Circle can freeze USDC held by any account, the vault included
+(`auth_revocable` on the issuer); that is the issuer's power, not something the vault can
+change.
+
+Still to do before the mainnet deploy: an independent review of this build, the owner
+account's signers, the fee recipient, the USDC limits, and a keeper account.
+
 ## Mainnet build, 19 December 2026
 
 The hardened vault and its verifier are now the crates themselves, not patches applied by

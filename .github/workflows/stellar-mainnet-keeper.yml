@@ -1,0 +1,63 @@
+name: Stellar mainnet keeper
+
+# Daily: extend the storage the mainnet vault and its verifiers depend on before any of it
+# runs low (tools/client/src/keeper.ts), then check the deployment read-only. Does nothing
+# until deploy/mainnet/deployment.json is committed.
+#
+# Needs: repository variable GLOAM_MAINNET_RPC (an RPC endpoint) and secret
+# STELLAR_KEEPER_SECRET (an account that only pays rent; it has no role in the vault). Rent is
+# about 180 XLM every three months at today's rates. The keeper renews 15 days before the
+# vault would charge a user for it, skips a batch above 150 XLM and stops a run at 500 XLM; any
+# of those, or an archived entry, turns the run red.
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stellar-mainnet-keeper
+  cancel-in-progress: false
+
+jobs:
+  keep:
+    if: github.ref == 'refs/heads/pq-verifier'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GLOAM_MAINNET_RPC: ${{ vars.GLOAM_MAINNET_RPC }}
+    defaults:
+      run:
+        working-directory: tools/client
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Deployed yet?
+        id: deployed
+        run: test -f ../../deploy/mainnet/deployment.json && echo "yes=1" >> "$GITHUB_OUTPUT" || echo "No mainnet deployment committed; nothing to keep." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.deployed.outputs.yes
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - if: steps.deployed.outputs.yes
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Renew what is due
+        if: steps.deployed.outputs.yes
+        env:
+          STELLAR_KEEPER_SECRET: ${{ secrets.STELLAR_KEEPER_SECRET }}
+        run: |
+          set -uo pipefail
+          node src/keeper.ts ../../deploy/mainnet/deployment.json --renew > "$RUNNER_TEMP/keeper.json"
+          code=$?
+          cat "$RUNNER_TEMP/keeper.json"
+          jq -r '"\(.entries) entries, \(.records) journal records; least time left: \(.leastDaysLeft) days; archived: \(.archived | length)."' "$RUNNER_TEMP/keeper.json" >> "$GITHUB_STEP_SUMMARY" || true
+          [ "$code" = 0 ] || echo "The keeper reported a problem (see the log): an archived entry, a skipped batch or a failed read or send." >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+      - name: Check the deployment
+        if: always() && steps.deployed.outputs.yes
+        run: node src/check-deployment.ts ../../deploy/mainnet/deployment.json

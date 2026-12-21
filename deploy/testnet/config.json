@@ -1,0 +1,29 @@
+{
+  "network": "testnet",
+  "_about": "tools/deploy.sh testnet: the mainnet script's own run on testnet, with the testnet app vault's assets and caps.",
+  "build": {
+    "vault_sha256": "a063ff2b4508ad607da636bcbd7f9d4db68d4d138cf71e3caae970b66f08da05",
+    "verifier_sha256": "e4f30cfcb6cf14f8ed95596644efce4551c196281f0500cbe89e6ae089642bad"
+  },
+  "owner": "GC3F2W6TWFEPO37SGQ7FKLSDCDWHPYXWQI2CRAMBNTOD3QLVPCUVFTA7",
+  "fee_bps": 50,
+  "fee_recipient": "GDJZH5U4FD5JBX7EZOPCQUS4XEAP4XP3LRSTTKGMR35NNTYROC577O4T",
+  "limits": [
+    {
+      "symbol": "USDC",
+      "name": "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "asset": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+      "decimals": 7,
+      "per_deposit": "10",
+      "total": "100"
+    },
+    {
+      "symbol": "XLM",
+      "name": "native",
+      "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "decimals": 7,
+      "per_deposit": "10",
+      "total": "100"
+    }
+  ]
+}
