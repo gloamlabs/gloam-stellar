@@ -1,0 +1,24 @@
+{
+  "network": "mainnet",
+  "_about": "What tools/deploy.sh mainnet deploys. Empty fields are decisions still to make; the script refuses until they are filled.",
+  "build": {
+    "vault_sha256": "a063ff2b4508ad607da636bcbd7f9d4db68d4d138cf71e3caae970b66f08da05",
+    "verifier_sha256": "e4f30cfcb6cf14f8ed95596644efce4551c196281f0500cbe89e6ae089642bad"
+  },
+  "owner": "",
+  "_owner": "A Stellar account with two or more signers, each below the medium threshold (or a contract account). Fixed for the life of the vault.",
+  "fee_bps": 50,
+  "_fee_bps": "Basis points of each cash out, 0 to 100. 50 is the 0.5% the EVM vaults charge.",
+  "fee_recipient": "",
+  "limits": [
+    {
+      "symbol": "USDC",
+      "name": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+      "asset": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+      "decimals": 7,
+      "per_deposit": "",
+      "total": ""
+    }
+  ],
+  "_limits": "Circle's USDC (its asset contract on mainnet, name read from the network on 21 Dec 2026). Amounts in USDC; raising them later takes the 3-day notice, lowering them is immediate."
+}

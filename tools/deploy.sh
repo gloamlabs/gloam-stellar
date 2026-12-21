@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# Deploy the vault and its four verifiers from the recorded build (deploy/mainnet/build.json),
+# with the owner, fee and deposit limits from a config file, then check the result read-only.
+#
+#   tools/deploy.sh testnet [config]     a throwaway CLI identity funded by Friendbot
+#   tools/deploy.sh mainnet [config]     the deployer's own CLI identity; nothing here holds a key
+#
+# Mainnet needs, in the environment:
+#   GLOAM_MAINNET_RPC       an RPC endpoint (https://developers.stellar.org/docs/data/rpc/rpc-providers)
+#   GLOAM_DEPLOY_SOURCE     the paying account: a `stellar keys` identity, or a G address with
+#                           GLOAM_DEPLOY_SIGN=--sign-with-ledger (or --sign-with-lab)
+#   GLOAM_MAINNET_CONFIRM   "deploy <vault sha256, first 8> <verifier sha256, first 8>"
+#
+# The payer only pays: the vault's owner and fee recipient come from the config, and the
+# verifiers have no owner at all. On mainnet the owner must be an account no single key can
+# act for (two or more signers, each below the medium threshold) or a contract account.
+#
+# Resumable: every finished step writes its result to the output folder (GLOAM_DEPLOY_OUT,
+# default deploy/<network>/run-<time>); run again with the same folder to carry on.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+NET=${1:-}
+case "$NET" in
+  testnet|mainnet) ;;
+  *) echo "usage: $0 testnet|mainnet [config.json]" >&2; exit 2 ;;
+esac
+CONFIG=${2:-deploy/$NET/config.json}
+BUILD=deploy/mainnet/build.json
+VAULT_WASM=target/wasm32v1-none/release/gloam_vault.wasm
+VERIFIER_WASM=target/wasm32v1-none/release/gloam_pq_verifier.wasm
+PUBLIC="Public Global Stellar Network ; September 2015"
+OUT=${GLOAM_DEPLOY_OUT:-deploy/$NET/run-$(date -u +%Y-%m-%dT%H-%M-%SZ)}
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$OUT"
+
+say() { echo "$*" >&2; }
+die() { echo "Stopped: $*" >&2; exit 1; }
+cfg() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); v=eval(sys.argv[2]); print('' if v is None else v)" "$CONFIG" "$1"; }
+
+[ -f "$CONFIG" ] || die "no config at $CONFIG"
+[ "$(cfg "d['network']")" = "$NET" ] || die "$CONFIG is not for $NET"
+
+# ---------------------------------------------------------------- the build
+read -r VAULT_SHA VERIFIER_SHA DIRTY < <(python3 -c "import json; d=json.load(open('$BUILD')); print(d['vault']['sha256'], d['verifier']['sha256'], d['dirty'])")
+[ "$DIRTY" = False ] || die "build.json records uncommitted changes"
+[ "$VAULT_SHA" = "$(cfg "d['build']['vault_sha256']")" ] || die "build.json's vault is not the one the config pins"
+[ "$VERIFIER_SHA" = "$(cfg "d['build']['verifier_sha256']")" ] || die "build.json's verifier is not the one the config pins"
+[ -f "$VAULT_WASM" ] && [ -f "$VERIFIER_WASM" ] || die "build first: make mainnet"
+[ "$(shasum -a 256 "$VAULT_WASM" | cut -d' ' -f1)" = "$VAULT_SHA" ] || die "the vault file is not the recorded build (make mainnet, then compare)"
+[ "$(shasum -a 256 "$VERIFIER_WASM" | cut -d' ' -f1)" = "$VERIFIER_SHA" ] || die "the verifier file is not the recorded build (make mainnet, then compare)"
+python3 -c "import json; d=json.load(open('$BUILD')); assert 'transfer2' not in d['vault']['functions'], 'not the mainnet build'" \
+  || die "the recorded vault has a direct two-input send: not the mainnet build"
+say "build: vault ${VAULT_SHA:0:12} verifier ${VERIFIER_SHA:0:12}"
+
+# ---------------------------------------------------------------- network and payer
+if [ "$NET" = mainnet ]; then
+  [ -n "${GLOAM_MAINNET_RPC:-}" ] || die "set GLOAM_MAINNET_RPC"
+  [ -n "${GLOAM_DEPLOY_SOURCE:-}" ] || die "set GLOAM_DEPLOY_SOURCE"
+  [ "${GLOAM_MAINNET_CONFIRM:-}" = "deploy ${VAULT_SHA:0:8} ${VERIFIER_SHA:0:8}" ] \
+    || die "set GLOAM_MAINNET_CONFIRM=\"deploy ${VAULT_SHA:0:8} ${VERIFIER_SHA:0:8}\" once the review and config are signed off"
+  NETARGS=(--rpc-url "$GLOAM_MAINNET_RPC" --network-passphrase "$PUBLIC")
+  SRC=$GLOAM_DEPLOY_SOURCE
+  # shellcheck disable=SC2206
+  SIGN=(${GLOAM_DEPLOY_SIGN:-})
+  HORIZON=${GLOAM_MAINNET_HORIZON:-https://horizon.stellar.org}
+else
+  NETARGS=(--network testnet)
+  SRC=${GLOAM_DEPLOY_SOURCE:-gloam-deploy-kit-$(basename "$OUT")}
+  SIGN=()
+  HORIZON=https://horizon-testnet.stellar.org
+  stellar keys address "$SRC" >/dev/null 2>&1 || stellar keys generate "$SRC" --network testnet --fund >/dev/null
+fi
+PASS=$([ "$NET" = mainnet ] && echo "$PUBLIC" || echo "Test SDF Network ; September 2015")
+
+# ---------------------------------------------------------------- the config
+OWNER=$(cfg "d['owner']")
+FEE_BPS=$(cfg "d['fee_bps']")
+FEE_TO=$(cfg "d['fee_recipient']")
+[[ "$OWNER" =~ ^[GC][A-Z2-7]{55}$ ]] || die "config: owner is not a Stellar address"
+[[ "$FEE_TO" =~ ^[GC][A-Z2-7]{55}$ ]] || die "config: fee_recipient is not a Stellar address"
+[[ "$FEE_BPS" =~ ^[0-9]+$ ]] && [ "$FEE_BPS" -le 100 ] || die "config: fee_bps must be 0 to 100"
+LIMITS=$(python3 - "$CONFIG" <<'EOF'
+import json, sys
+from decimal import Decimal
+d = json.load(open(sys.argv[1]))
+out = []
+for l in d["limits"]:
+    scale = Decimal(10) ** int(l["decimals"])
+    per, total = Decimal(l["per_deposit"]) * scale, Decimal(l["total"]) * scale
+    assert per == per.to_integral() and total == total.to_integral(), "a limit has more decimals than the token"
+    assert 0 < per <= total, l["symbol"] + ": need 0 < per_deposit <= total"
+    out.append({"asset": l["asset"], "per_deposit": str(int(per)), "total": str(int(total))})
+assert out, "no assets listed"
+print(json.dumps(out, separators=(",", ":")))
+EOF
+) || die "config: bad limits"
+
+# Each listed asset is the token the config names (its contract's own name, read from the network).
+python3 - "$CONFIG" <<'EOF' >"$TMP/assets"
+import json, sys
+for l in json.load(open(sys.argv[1]))["limits"]:
+    print(l["asset"], l["name"])
+EOF
+while read -r ASSET NAME; do
+  GOT=$(stellar contract invoke --id "$ASSET" --source-account "$SRC" "${NETARGS[@]}" --send no -- name 2>/dev/null | tr -d '"')
+  [ "$GOT" = "$NAME" ] || die "asset $ASSET is \"$GOT\", the config says \"$NAME\""
+done <"$TMP/assets"
+
+# Nobody holding one key can act as the owner: two or more signers, each below the medium
+# threshold (what Soroban checks for an account's authorization). A contract owner is a
+# smart account and is checked by whoever reviews its code.
+owner_check() {
+  [[ "$OWNER" == C* ]] && { say "owner is a contract account: review its signing rules separately"; return 0; }
+  curl -sf "$HORIZON/accounts/$OWNER" -o "$TMP/owner.json" || { say "owner account $OWNER not found on $NET"; return 1; }
+  python3 - "$TMP/owner.json" <<'EOF'
+import json, sys
+a = json.load(open(sys.argv[1]))
+med = a["thresholds"]["med_threshold"]
+signers = [s for s in a["signers"] if s["weight"] > 0]
+top = max(s["weight"] for s in signers)
+print(f"owner: {len(signers)} signers, largest weight {top}, medium threshold {med}", file=sys.stderr)
+sys.exit(0 if len(signers) >= 2 and top < med else 1)
+EOF
+}
+if ! owner_check; then
+  if [ "$NET" = testnet ] && [ "${GLOAM_ALLOW_SINGLE_KEY_OWNER:-}" = 1 ]; then
+    say "owner is a single key: allowed on testnet only"
+  else
+    die "one key alone can act for the owner $OWNER (set up its signers first)"
+  fi
+fi
+
+# ---------------------------------------------------------------- sending, recorded
+send() {
+  local step=$1; shift
+  local log="$TMP/$step.log" hash="" try
+  for try in 1 2 3; do
+    if "$@" >"$OUT/$step.out" 2>"$log"; then break; fi
+    hash=$(grep -o 'Signing transaction: [0-9a-f]*' "$log" | tail -1 | cut -d' ' -f3 || true)
+    if [ -n "$hash" ] && stellar tx fetch result --hash "$hash" "${NETARGS[@]}" 2>/dev/null | grep -q 'tx_success'; then break; fi
+    say "  $step: try $try failed: $(tail -1 "$log")"
+    cp "$log" "$OUT/$step.err"
+    [ "$try" = 3 ] && die "$step did not go through (see $OUT/$step.err)"
+    sleep 5
+  done
+  hash=$(grep -o 'Signing transaction: [0-9a-f]*' "$log" | tail -1 | cut -d' ' -f3 || true)
+  say "  $step: $(tail -1 "$OUT/$step.out") ${hash:+tx $hash}"
+  [ -n "$hash" ] && echo "$hash" >"$OUT/$step.hash"
+  [ -z "$hash" ] || stellar tx fetch fee --hash "$hash" "${NETARGS[@]}" --output json >"$OUT/$step.fee.json" 2>/dev/null || true
+}
+run() { stellar contract "$1" --source-account "$SRC" ${SIGN[@]+"${SIGN[@]}"} "${NETARGS[@]}" "${@:2}"; }
+# A read right after a write can miss it (the RPC is a ledger behind), so an empty answer is retried.
+read_call() {
+  local out="" try
+  for try in 1 2 3 4 5; do
+    out=$(stellar contract invoke --id "$1" --source-account "$SRC" "${NETARGS[@]}" --send no -- "${@:2}" 2>/dev/null | tr -d '"') || true
+    [ -n "$out" ] && break
+    sleep 3
+  done
+  echo "$out"
+}
+
+# ---------------------------------------------------------------- verifiers
+[ -f "$OUT/verifier-code" ] || { send upload-verifier run upload --wasm "$VERIFIER_WASM"; echo "$VERIFIER_SHA" >"$OUT/verifier-code"; }
+verifier() {
+  local circuit=$1 name=$2 id
+  if [ ! -s "$OUT/$name.id" ]; then
+    send "deploy-$name" run deploy --wasm-hash "$VERIFIER_SHA" -- --circuit "$circuit"
+    id=$(tail -1 "$OUT/deploy-$name.out")
+    [[ "$id" =~ ^C[A-Z2-7]{55}$ ]] || die "deploy-$name gave no contract id"
+    echo "$id" >"$OUT/$name.id"
+  fi
+  id=$(cat "$OUT/$name.id")
+  if [ "$(read_call "$id" ready)" != true ]; then
+    split -b 60000 -a 1 "fixtures/$name.pqc" "$TMP/$name.part."
+    local i=0 f
+    for f in "$TMP/$name.part."*; do
+      [ -f "$OUT/load-$name-$i.done" ] || { send "load-$name-$i" stellar contract invoke --id "$id" --source-account "$SRC" ${SIGN[@]+"${SIGN[@]}"} "${NETARGS[@]}" -- load --index "$i" --part-file-path "$f"; touch "$OUT/load-$name-$i.done"; }
+      i=$((i + 1))
+    done
+  fi
+  [ "$(read_call "$id" circuit)" = "$circuit" ] || die "$name is not circuit $circuit"
+  [ "$(read_call "$id" ready)" = true ] || die "$name is not fully loaded"
+  say "verifier $name (circuit $circuit): $id, loaded"
+}
+verifier 1 shield
+verifier 5 transfer_memo
+verifier 3 unshield
+verifier 6 transfer2
+
+# ---------------------------------------------------------------- vault
+if [ ! -s "$OUT/vault.id" ]; then
+  [ -f "$OUT/vault-code" ] || { send upload-vault run upload --wasm "$VAULT_WASM"; echo "$VAULT_SHA" >"$OUT/vault-code"; }
+  VERIFIERS=$(printf '{"shield":"%s","transfer":"%s","unshield":"%s"}' "$(cat "$OUT/shield.id")" "$(cat "$OUT/transfer_memo.id")" "$(cat "$OUT/unshield.id")")
+  send deploy-vault run deploy --wasm-hash "$VAULT_SHA" -- \
+    --owner "$OWNER" --verifiers "$VERIFIERS" --fee_bps "$FEE_BPS" --fee_recipient "$FEE_TO" \
+    --limits "$LIMITS" --combine_verifier "$(cat "$OUT/transfer2.id")"
+  id=$(tail -1 "$OUT/deploy-vault.out")
+  [[ "$id" =~ ^C[A-Z2-7]{55}$ ]] || die "deploy-vault gave no contract id"
+  echo "$id" >"$OUT/vault.id"
+fi
+
+python3 - "$OUT" "$NET" "$PASS" "$VAULT_SHA" "$VERIFIER_SHA" "$OWNER" "$FEE_BPS" "$FEE_TO" "$LIMITS" "$(git rev-parse HEAD)" <<'EOF'
+import json, sys, os
+out, net, passphrase, vault_sha, verifier_sha, owner, bps, fee_to, limits, commit = sys.argv[1:]
+rd = lambda n: open(os.path.join(out, n)).read().strip()
+tx = lambda n: rd(n + ".hash") if os.path.exists(os.path.join(out, n + ".hash")) else None
+d = {
+    "network": net, "passphrase": passphrase, "contract": rd("vault.id"),
+    "verifiers": {"shield": rd("shield.id"), "transfer": rd("transfer_memo.id"), "unshield": rd("unshield.id")},
+    "combine": rd("transfer2.id"),
+    "code_hash": vault_sha, "verifier_code_hash": verifier_sha,
+    "owner": owner, "fee": {"bps": int(bps), "recipient": fee_to}, "limits": json.loads(limits),
+    "tx": tx("deploy-vault"), "deployed_from": commit,
+}
+json.dump(d, open(os.path.join(out, "deployment.json"), "w"), indent=2)
+print(json.dumps(d, indent=2))
+EOF
+say "Checking the deployment read-only"
+( cd tools/client && node src/check-deployment.ts "../../$OUT/deployment.json" ${GLOAM_MAINNET_RPC:+--rpc "$GLOAM_MAINNET_RPC"} )
+say "Deployed: $OUT/deployment.json"
