@@ -2,7 +2,7 @@ import { scValToNative, type rpc } from "@stellar/stellar-sdk";
 import { fromWord, isField } from "./field.ts";
 import { NoteTree } from "./tree.ts";
 
-export type TreeEvent = { index: number; leaves: bigint[]; nullifiers: bigint[]; root: bigint; ledger: number; kind: "shield" | "transfer" | "combined" };
+export type TreeEvent = { index: number; leaves: bigint[]; nullifiers: bigint[]; root: bigint; ledger: number; kind: "shield" | "transfer" | "combined" | "payroll" };
 type Memo = { commitment: bigint; index: number; memo: Uint8Array };
 export type History = {
   vault: string;
@@ -46,7 +46,7 @@ export async function readHistory(
       if (e.contractId?.contractId() !== vault || e.ledger < fromLedger || e.type !== "contract")
         throw new Error("Unexpected vault event scope.");
       const name = scValToNative(e.topic[0]!);
-      if (!["shielded", "transferred", "combined", "unshielded", "payment_memo"].includes(name)) continue;
+      if (!["shielded", "transferred", "combined", "paid_many", "unshielded", "payment_memo"].includes(name)) continue;
       const subject = field(scValToNative(e.topic[1]!));
       if (name === "unshielded") { mark(subject); continue; }
       const d = scValToNative(e.value);
@@ -62,11 +62,12 @@ export async function readHistory(
       const index = d.index;
       if (!Number.isSafeInteger(index) || index < 0) throw new Error("Invalid vault leaf index.");
       const root = field(d.root);
-      const kind = name === "shielded" ? "shield" : name === "combined" ? "combined" : "transfer";
-      const leaves = kind === "shield" ? [subject] : [field(d.payment), field(d.change)];
+      const kind = name === "shielded" ? "shield" : name === "combined" ? "combined" : name === "paid_many" ? "payroll" : "transfer";
+      // A payroll's messages are in the vault's journal (`history`), not in an event.
+      const leaves = kind === "shield" ? [subject] : kind === "payroll" ? [...(d.payments as unknown[]).map(field), field(d.change)] : [field(d.payment), field(d.change)];
       const nullifiers = kind === "shield" ? [] : kind === "combined" ? [subject, field(d.nullifier1)] : [subject];
       nullifiers.forEach(mark);
-      if (kind !== "shield") {
+      if (kind === "transfer" || kind === "combined") {
         outputs.set(e.txHash + ":" + leaves[0], index);
       }
       leaves.forEach((leaf, i) => tree.insertAt(index + i, leaf));

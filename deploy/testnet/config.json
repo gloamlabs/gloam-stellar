@@ -2,8 +2,8 @@
   "network": "testnet",
   "_about": "tools/deploy.sh testnet: the mainnet script's own run on testnet, with the testnet app vault's assets and caps.",
   "build": {
-    "vault_sha256": "a063ff2b4508ad607da636bcbd7f9d4db68d4d138cf71e3caae970b66f08da05",
-    "verifier_sha256": "e4f30cfcb6cf14f8ed95596644efce4551c196281f0500cbe89e6ae089642bad"
+    "vault_sha256": "efa140babe33271bd4340588d0ce50a543d6bf28b8af87ceac354396145a2f04",
+    "verifier_sha256": "c12f11088f5403b57df8c6f707c87608dfdd16fde8c5739f9943172f43b5f62a"
   },
   "owner": "GC3F2W6TWFEPO37SGQ7FKLSDCDWHPYXWQI2CRAMBNTOD3QLVPCUVFTA7",
   "fee_bps": 50,

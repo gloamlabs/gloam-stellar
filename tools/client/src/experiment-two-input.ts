@@ -68,6 +68,7 @@ try {
   const vaultWasm = await readFile(join(built, 'gloam_vault.wasm'));
   const blob = await readFile(join(root, 'fixtures/transfer2.pqc'));
   const memoBlob = await readFile(join(root, 'fixtures/transfer_memo.pqc'));
+  const payrollBlob = await readFile(join(root, 'fixtures/payroll.pqc'));
   assert.ok(blob.equals(await readFile(join(proverBuild, 'fixtures/transfer2.pqc'))), 'The prover build must prove the committed transfer2 circuit');
   const params = JSON.parse(await readFile(join(proverBuild, 'result.json'), 'utf8')) as { circuit_id: number };
   assert.equal(params.circuit_id, 6, 'Rebuild the two-input experiment (run.py) for the memo-bound circuit');
@@ -83,16 +84,18 @@ try {
     }), { classic: true });
   }
   // Both private sends bind their message (circuit 5 for one input, 6 for two). With
-  // `--verifiers` (tools/testnet.sh rehearse) all four verifiers are already deployed and
-  // loaded. Otherwise deploy those two from the verifier build and load the pinned blobs (a
+  // `--verifiers` (tools/testnet.sh rehearse) all five verifiers are already deployed and
+  // loaded. Otherwise deploy those two and the payroll's from the verifier build and load the pinned blobs (a
   // testnet-feature build: a mainnet one's first rent is too large for this client), and reuse
   // the deployed phase-one shield and unshield verifiers.
   let verifiers: { shield: string; transfer: string; unshield: string };
   let combine: string;
+  let payroll: string;
   let verifierCodeHash: string;
   if (pinned) {
     verifiers = { shield: pinned.shield!, transfer: pinned.transfer!, unshield: pinned.unshield! };
     combine = pinned.combine!;
+    payroll = pinned.payroll!;
     verifierCodeHash = pinned.verifier_code_hash!;
   } else {
     const verifierCode = await chain.upload('upload-two-input-verifier', payer, verifierWasm);
@@ -110,6 +113,11 @@ try {
       unshield: 'CBAFEO2BFYLELHBOIM6JS4LYNDVBAPN74GTOTIDO4E6FHONVGM5VTDZL',
     };
     combine = verifier.id;
+    const payrollVerifier = await chain.create('deploy-payroll-verifier', payer, verifierCode, [u32(7)]);
+    for (let offset = 0, i = 0; offset < payrollBlob.length; offset += 60_000, i++) {
+      await chain.invoke(`load-payroll-${i}`, payer, payrollVerifier.id, 'load', [u32(i), bytes(payrollBlob.subarray(offset, offset + 60_000))]);
+    }
+    payroll = payrollVerifier.id;
     verifierCodeHash = verifierCode.toString('hex');
   }
   const vaultCode = await chain.upload('upload-combine-vault', payer, vaultWasm);
@@ -117,9 +125,9 @@ try {
   if (process.env.GLOAM_EXPECT_VAULT_SHA) assert.equal(vaultCode.toString('hex'), process.env.GLOAM_EXPECT_VAULT_SHA, 'vault build');
   const deployed = await chain.create('deploy-combine-vault', payer, vaultCode, [
     ...constructorArgs(payer.publicKey(), verifiers, 50, treasury.publicKey(), [{ asset, perDeposit: 100_000_000n, total: 1_000_000_000n }]),
-    addr(combine),
+    addr(combine), addr(payroll),
   ]);
-  Object.assign(manifest, { vault: deployed.id, verifier: combine, transfer_memo_verifier: verifiers.transfer, shield_verifier: verifiers.shield, unshield_verifier: verifiers.unshield, verifier_code_hash: verifierCodeHash, vault_code_hash: vaultCode.toString('hex') });
+  Object.assign(manifest, { vault: deployed.id, verifier: combine, payroll_verifier: payroll, transfer_memo_verifier: verifiers.transfer, shield_verifier: verifiers.shield, unshield_verifier: verifiers.unshield, verifier_code_hash: verifierCodeHash, vault_code_hash: vaultCode.toString('hex') });
   await save();
   const vault = new Vault(chain, deployed.id, deployed.record.ledger);
   const prover = new Prover(await loadProverFiles());

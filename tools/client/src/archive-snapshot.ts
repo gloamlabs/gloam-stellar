@@ -173,6 +173,7 @@ for (const row of rows) {
 for (const contract of [
   ...(Object.values(app.verifiers) as string[]),
   app.combine,
+  ...(app.payroll ? [app.payroll] : []),
 ])
   if ((await capture(contract, "ready", [])) !== true)
     throw Error("Verifier unavailable");

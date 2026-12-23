@@ -25,11 +25,12 @@ struct Case {
     name: &'static str,
 }
 
-const CASES: [Case; 4] = [
+const CASES: [Case; 5] = [
     Case { id: 1, name: "shield" },
     Case { id: 2, name: "transfer" },
     Case { id: 3, name: "unshield" },
     Case { id: 5, name: "transfer_memo" },
+    Case { id: 7, name: "payroll" },
 ];
 
 const BLOB_PART: usize = 60_000;
@@ -295,4 +296,36 @@ fn staged_parts_cannot_be_hijacked() {
         }
         _ => panic!("unexpected auth"),
     }
+}
+
+/// How far one circuit's cost moves from proof to proof: every proof draws its own queries.
+/// `PROOFS=<dir of proofs for the committed public inputs> cargo test --release -p
+/// gloam-pq-verifier --test wasm spread -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn payroll_cost_spread() {
+    let dir = std::env::var("PROOFS").unwrap();
+    let files: std::vec::Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).collect();
+    let costs: std::vec::Vec<(i64, usize)> = std::thread::scope(|s| {
+        let lanes: std::vec::Vec<_> = (0..5).map(|lane| {
+            let mine: std::vec::Vec<_> = files.iter().skip(lane).step_by(5).cloned().collect();
+            s.spawn(move || {
+                let env = Env::default();
+                env.cost_estimate().disable_resource_limits();
+                let c = CASES.iter().find(|c| c.name == "payroll").unwrap();
+                let client = deploy(&env, c);
+                mine.iter().map(|f| {
+                    let proof = std::fs::read(f).unwrap();
+                    assert!(client.verify(&Bytes::from_slice(&env, &proof), &pubs(&env, c)));
+                    (env.cost_estimate().resources().instructions, proof.len())
+                }).collect::<std::vec::Vec<_>>()
+            })
+        }).collect();
+        lanes.into_iter().flat_map(|l| l.join().unwrap()).collect()
+    });
+    let mut cpu: std::vec::Vec<i64> = costs.iter().map(|c| c.0).collect();
+    cpu.sort();
+    let mean = cpu.iter().sum::<i64>() as f64 / cpu.len() as f64;
+    let sd = (cpu.iter().map(|c| (*c as f64 - mean).powi(2)).sum::<f64>() / cpu.len() as f64).sqrt();
+    println!("{} proofs: least {}, mean {mean:.0}, most {}, standard deviation {sd:.0}; sizes {} to {} B", cpu.len(), cpu[0], cpu[cpu.len() - 1], costs.iter().map(|c| c.1).min().unwrap(), costs.iter().map(|c| c.1).max().unwrap());
 }

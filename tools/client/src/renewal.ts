@@ -40,6 +40,13 @@ export function vaultEntries(vault: string, assets: string[], rows: unknown[], l
       word("Spent", row[2]);
       continue;
     }
+    if (row[0] === "Payroll") {
+      const [, , , , payments, change, nullifier] = row;
+      if (!Array.isArray(payments) || !payments.length || payments.length > 25) throw Error("Invalid payroll");
+      for (const p of [...payments, change]) word("Seen", p);
+      word("Spent", nullifier);
+      continue;
+    }
     if (row[0] !== "Payment" && row[0] !== "Deposit") throw Error("Unknown record");
     if (legacy) word("Root", row[3]);
     word("Seen", row[4]);

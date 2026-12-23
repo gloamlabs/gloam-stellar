@@ -17,6 +17,8 @@ pub enum Circuit {
     /// The Stellar vault's private send: the transfer statement plus the payment message's
     /// word as a fifth public input (circuits/transfer_memo.circom).
     TransferMemo,
+    /// Payroll: one note into up to 25 payments and the change (experiments/payroll).
+    Payroll,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +81,7 @@ impl Circuit {
             Circuit::Unshield => 3,
             Circuit::Transfer2 => 6,
             Circuit::TransferMemo => 5,
+            Circuit::Payroll => 7,
         }
     }
     pub fn from_id(id: u32) -> Option<Circuit> {
@@ -88,6 +91,7 @@ impl Circuit {
             3 => Some(Circuit::Unshield),
             6 => Some(Circuit::Transfer2),
             5 => Some(Circuit::TransferMemo),
+            7 => Some(Circuit::Payroll),
             _ => None,
         }
     }
@@ -98,6 +102,7 @@ impl Circuit {
             Circuit::Transfer2 => Params { mu: 14, nu: 14, log_m: 6, log_k: 8, t: 85, log_n: 14, grind: 20, n_pub: 6 },
             Circuit::Unshield => Params { mu: 13, nu: 13, log_m: 5, log_k: 8, t: 85, log_n: 14, grind: 20, n_pub: 5 },
             Circuit::TransferMemo => Params { mu: 13, nu: 13, log_m: 5, log_k: 8, t: 85, log_n: 14, grind: 20, n_pub: 5 },
+            Circuit::Payroll => Params { mu: 14, nu: 14, log_m: 6, log_k: 8, t: 85, log_n: 14, grind: 20, n_pub: 29 },
         }
     }
     /// Keccak of the circuit blob (packages/pq-prover/artifacts/digests.txt, the same value as
@@ -110,6 +115,8 @@ impl Circuit {
             Circuit::Unshield => hex32(b"a17d4bb3ba1fc736adb9a4203d263c3ccb23e2b1d764d3b5e85a6afeffe0b2ea"),
             // circuits/result.json, blob_keccak256
             Circuit::TransferMemo => hex32(b"d28b3ef13851b4f02db4f911b9b381fd5a15bb0ada564659cd800886d9d16eac"),
+            // experiments/payroll/result.json, blob_keccak256
+            Circuit::Payroll => hex32(b"34555ffdc10549bae16911712e70544b3ef3347852eb59358000eb13a104e358"),
         }
     }
     /// The blob's size in bytes (fixes how many storage entries it takes).
@@ -120,6 +127,7 @@ impl Circuit {
             Circuit::Unshield => 103_168,
             Circuit::Transfer2 => 118880,
             Circuit::TransferMemo => 100_704,
+            Circuit::Payroll => 144864,
         }
     }
 }
@@ -326,7 +334,7 @@ pub fn verify<H: Hasher>(hasher: &H, circuit: Circuit, blob: &[u8], proof: &[u8]
     let (m, k, kk, n, t) = (p.m(), p.k(), p.kk(), p.n(), p.t);
     let rows_n = p.rows();
     ensure(public_inputs.len() == p.n_pub, Reject::PublicInputCount)?;
-    let mut pubs = [Fr::ZERO; 8];
+    let mut pubs = vec![Fr::ZERO; p.n_pub];
     for (i, w) in public_inputs.iter().enumerate() {
         ensure(is_canonical(w), Reject::PublicInputNotCanonical)?;
         pubs[i] = Fr::from_be(w).ok_or(Reject::PublicInputNotCanonical)?;
@@ -341,11 +349,11 @@ pub fn verify<H: Hasher>(hasher: &H, circuit: Circuit, blob: &[u8], proof: &[u8]
     let mut tag = [0u8; 32];
     tag[..11].copy_from_slice(b"gloam-pq-v1");
     let digest = circuit.digest();
-    let mut pubbytes = [0u8; 32 * 8];
+    let mut pubbytes = vec![0u8; 32 * p.n_pub];
     for (i, w) in public_inputs.iter().enumerate() {
         pubbytes[32 * i..32 * i + 32].copy_from_slice(w);
     }
-    let mut tr = Transcript { h: hasher.keccak(&[&tag, &digest, &pubbytes[..32 * p.n_pub]]), hasher };
+    let mut tr = Transcript { h: hasher.keccak(&[&tag, &digest, &pubbytes[..]]), hasher };
     tr.absorb(&root);
 
     // outer sumcheck

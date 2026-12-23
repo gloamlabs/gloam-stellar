@@ -1,0 +1,50 @@
+{
+  "circuit_id": 7,
+  "people": 25,
+  "circuit_sha256": "73f95ca182ded7e2c7618f0f593abbcdf6d5a9b0ee1b9e28602d3ef148c8b4db",
+  "blob_keccak256": "34555ffdc10549bae16911712e70544b3ef3347852eb59358000eb13a104e358",
+  "blob_bytes": 144864,
+  "blob_part_keccak256": [
+    "446d48824d0c442f3bd3ca6ccb2e5bcfa5ffcd1adf547c4e3dbc07ea4ab6b4b9",
+    "e36377b1c1568cf4febfcfc797eddfa70e12128a5c870d7a98610c3570fb7d6b",
+    "00ba007b182920b82e3a23cc02f6f105a99b4ca5ba669eb45c58e7a6ffa055e0"
+  ],
+  "proof_bytes": 237440,
+  "params": {
+    "mu": 14,
+    "nu": 14,
+    "log_m": 6,
+    "log_k": 8,
+    "t": 85,
+    "log_n": 14,
+    "grind": 20,
+    "n_pub": 29
+  },
+  "witness_checks": [
+    "25 people and change",
+    "one person",
+    "three people, the other slots unused",
+    "nothing left over",
+    "the largest payment",
+    "a zero payment to pad the count",
+    "empty messages",
+    "refused: value creation",
+    "refused: value destruction",
+    "refused: an unused slot that carries money",
+    "refused: an unused slot with a note",
+    "refused: a used slot shown as unused",
+    "refused: a used flag that is not 0 or 1",
+    "refused: a payment of 2^64",
+    "refused: payments that wrap the field",
+    "refused: change that wraps the field",
+    "refused: a payment in another asset",
+    "refused: change in another asset",
+    "refused: a zero payment secret",
+    "refused: a zero change secret",
+    "refused: a zero input secret",
+    "refused: an unknown root",
+    "refused: a forged nullifier",
+    "refused: a wrong path",
+    "refused: a path index that is not 0 or 1"
+  ]
+}

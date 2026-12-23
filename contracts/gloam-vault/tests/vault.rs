@@ -87,6 +87,7 @@ struct World {
     id: Address,
     verifiers: vault::Verifiers,
     combine: Address,
+    payroll: Address,
     asset: Address,
     other: Address,
     owner: Address,
@@ -128,14 +129,22 @@ fn world() -> World {
     let limits = SVec::from_array(&env, [limit(&asset, 1_000_000, 10_000_000), limit(&other, 1_000_000, 10_000_000)]);
     // the two-input send's verifier (circuit 6), made after everything the fixtures' proofs name
     let combine = deploy_verifier(&env, 6, "transfer2");
-    let id = env.register(vault::WASM, (owner.clone(), verifiers.clone(), FEE_BPS, treasury.clone(), limits, combine.clone()));
+    let payroll = deploy_verifier(&env, 7, "payroll");
+    // Building the vault costs about 5M instructions and 1.5 MB (it asks five verifiers for
+    // their circuit), but the test host's own bookkeeping of those five blobs passes its 40 MB.
+    // Lift the budget for that one call; everything after it runs under the network's limits.
+    env.cost_estimate().budget().reset_unlimited();
+    let id = env.register(vault::WASM, (owner.clone(), verifiers.clone(), FEE_BPS, treasury.clone(), limits, combine.clone(), payroll.clone()));
+    let built = env.cost_estimate().budget();
+    assert!(built.cpu_instruction_cost() < 20_000_000 && built.memory_bytes_cost() < 10_000_000);
+    env.cost_estimate().budget().reset_limits(400_000_000, 41_943_040);
     for a in [&asset, &other] {
         StellarAssetClient::new(&env, a).mint(&alice, &1_000_000);
     }
     let vault = vault::Client::new(&env, &id);
     // SAFETY of 'static: the client only holds a clone of env and the address
     let vault: vault::Client<'static> = unsafe { core::mem::transmute(vault) };
-    let w = World { env, vault, id, verifiers, combine, asset, other, owner, treasury, alice, relayer, recipient, attacker };
+    let w = World { env, vault, id, verifiers, combine, payroll, asset, other, owner, treasury, alice, relayer, recipient, attacker };
     w.env.ledger().set_timestamp(1_766_000_000);
     w
 }
@@ -803,9 +812,12 @@ fn interface_has_no_admin_withdraw_upgrade_owner_or_verifier_setter() {
         "next_index",
         "owner",
         "prepare2",
+        "prepare_many",
+        "prepared_verifiers",
         "queue_change",
         "root",
         "settle2",
+        "settle_many",
         "shield",
         "stage",
         "transfer",
@@ -860,12 +872,14 @@ fn constructor_checks_the_verifiers_and_fee() {
     let w = world();
     let e = &w.env;
     let v = &w.verifiers;
-    let deploy = |verifiers: vault::Verifiers, bps: u32| {
+    let build = |verifiers: vault::Verifiers, bps: u32, combine: &Address, payroll: &Address| {
+        e.cost_estimate().budget().reset_unlimited(); // as in world()
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            e.register(vault::WASM, (w.owner.clone(), verifiers, bps, w.treasury.clone(), SVec::<vault::Limit>::new(e), w.combine.clone()))
+            e.register(vault::WASM, (w.owner.clone(), verifiers, bps, w.treasury.clone(), SVec::<vault::Limit>::new(e), combine.clone(), payroll.clone()))
         }))
         .is_ok()
     };
+    let deploy = |verifiers: vault::Verifiers, bps: u32| build(verifiers, bps, &w.combine, &w.payroll);
     // swapped circuits
     let swapped = vault::Verifiers { shield: v.transfer.clone(), transfer: v.shield.clone(), unshield: v.unshield.clone() };
     assert!(!deploy(swapped, FEE_BPS));
@@ -875,6 +889,9 @@ fn constructor_checks_the_verifiers_and_fee() {
     // a verifier whose circuit is not loaded
     let empty = e.register(verifier::WASM, (3u32,));
     assert!(!deploy(vault::Verifiers { shield: v.shield.clone(), transfer: v.transfer.clone(), unshield: empty }, FEE_BPS));
+    // the two prepared paths' verifiers, swapped or not loaded
+    assert!(!build(v.clone(), FEE_BPS, &w.payroll, &w.combine));
+    assert!(!build(v.clone(), FEE_BPS, &w.combine, &e.register(verifier::WASM, (7u32,))));
     // fee over 1%
     assert!(!deploy(v.clone(), 101));
     assert!(deploy(v.clone(), 100));

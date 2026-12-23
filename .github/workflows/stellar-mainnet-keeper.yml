@@ -6,7 +6,7 @@ name: Stellar mainnet keeper
 #
 # Needs: repository variable GLOAM_MAINNET_RPC (an RPC endpoint) and secret
 # STELLAR_KEEPER_SECRET (an account that only pays rent; it has no role in the vault). Rent is
-# about 180 XLM every three months at today's rates. The keeper renews 15 days before the
+# about 200 XLM every three months at today's rates. The keeper renews 15 days before the
 # vault would charge a user for it, skips a batch above 150 XLM and stops a run at 500 XLM; any
 # of those, or an archived entry, turns the run red.
 

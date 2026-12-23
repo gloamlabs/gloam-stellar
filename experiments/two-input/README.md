@@ -168,7 +168,7 @@ own checks/tree writes, storage limits and live network simulation must also fit
 
 ## Testnet app deployment
 
-`previous-testnet.json` pins the 17 December app vault, deployed at ledger 6300168, now withdrawal only in the app. `app-testnet.json` pins the current one (the mainnet build, see the top README).
+`previous-testnet.json` pins the 17 December app vault, deployed at ledger 6300168, now withdrawal only in the app. `december-testnet.json` pins the one of 19 to 23 December, and `app-testnet.json` the current one (the mainnet build with payroll, see the top README).
 Only this build writes a persistent history alongside successful deposits,
 payments (one or two inputs) and withdrawals. It retains the existing public
 event fields, including the encrypted memo. No private opening is recorded.

@@ -35,21 +35,22 @@ const treasury = Keypair.random();
 const relayer = Keypair.random();
 // The deployed verifiers have immutable code and pinned circuit blobs, one per circuit: shield
 // (1), the memo-bound private send (5), cash out (3) and the vault's combine verifier for the
-// two-input send (6). By default these are the app testnet vault's
+// two-input send (6), and its payroll verifier (7). By default these are the app testnet vault's
 // (experiments/two-input/app-testnet.json); `--verifiers` takes the file `tools/testnet.sh
 // rehearse` writes. A verifier keeps its entries 3,000,000 ledgers, and that first rent is more
 // than one transaction's fee field can carry from this client, so verifiers are deployed with
 // the Stellar CLI (tools/testnet.sh) and only named here.
 const pinned = JSON.parse(await readFile(verifierFile ?? `${root}experiments/two-input/app-testnet.json`, "utf8"));
-const source = verifierFile ? pinned : { ...pinned.verifiers, combine: pinned.combine };
+const source = verifierFile ? pinned : { ...pinned.verifiers, combine: pinned.combine, payroll: pinned.payroll };
 const verifiers = { shield: source.shield as string, transfer: source.transfer as string, unshield: source.unshield as string };
 const combine = source.combine as string;
-for (const id of [...Object.values(verifiers), combine]) assert.match(id, /^C[A-Z2-7]{55}$/, "verifier contract IDs");
+const payroll = source.payroll as string;
+for (const id of [...Object.values(verifiers), combine, payroll]) assert.match(id, /^C[A-Z2-7]{55}$/, "verifier contract IDs");
 // Circle's documented Stellar testnet issuer; never a configurable mainnet asset.
 const token = symbol === "USDC" ? new Asset("USDC", "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5") : Asset.native();
 const asset = token.contractId(TESTNET.passphrase);
 const manifest: Record<string, unknown> = {
-  network: "testnet", status: "running", asset, symbol, verifiers, combine,
+  network: "testnet", status: "running", asset, symbol, verifiers, combine, payroll,
   payer: payer.publicKey(), recipient: recipient.publicKey(), treasury: treasury.publicKey(), relayer: relayer.publicKey(),
   keys: "Generated for this run, never persisted; do not deposit into this prototype.",
 };
@@ -80,7 +81,7 @@ try {
   if (process.env.GLOAM_EXPECT_VAULT_SHA) assert.equal(code.toString("hex"), process.env.GLOAM_EXPECT_VAULT_SHA, "vault build");
   const deployed = await chain.create("deploy-vault", payer, code, [
     ...constructorArgs(payer.publicKey(), verifiers, 50, treasury.publicKey(), [{ asset, perDeposit: 100_000_000n, total: 1_000_000_000n }]),
-    addr(combine),
+    addr(combine), addr(payroll),
   ]);
   manifest.vault = deployed.id;
   manifest.code_hash = code.toString("hex");
