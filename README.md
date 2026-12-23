@@ -520,6 +520,26 @@ cost of each verifier phase. Not for deployment.
 `crates/gloam-pq-verify`: the verifier itself, `no_std` with no dependencies; Keccak comes
 from the caller. Same checks in the same order as `verifier.rs` in `packages/pq-prover`.
 
+`contracts/gloam-exit` and `contracts/gloam-exit-factory`: cash outs to other chains over
+Circle's CCTP. An exit is an address made from its terms: the destination domain, the
+recipient, the most Circle may take, the delivery hook and a salt. All it can do is burn the
+USDC it holds under those terms. A cash out pays that address, and `send` on the factory puts
+the exit there and burns, in one transaction. Anybody may call it. Other terms are another
+address, so nobody can send the money elsewhere or raise the fee. Money that comes later goes
+the same way with another `send`. The factory has no owner and no upgrade. There is also no way
+back: if Circle's contract will not take the burn, the USDC waits at the exit until it does.
+Circle counts six decimals and Stellar seven, so the last digit stays at the exit.
+
+`tools/client/src/experiment-exit.ts` deploys a testnet factory (`deploy`) and runs a cash out
+from the app's testnet vault to Arc testnet and back (`run`), with throwaway keys. Records are in
+`experiments/exit`. On testnet `send` took 4.7M instructions and 0.011 XLM.
+
+To deploy a factory, build both crates (`make build`), upload `gloam_exit.wasm`, then
+`gloam_exit_factory.wasm`, and create the factory with Circle's TokenMessengerMinter, the USDC
+contract and the hash of `gloam_exit.wasm`. Read `config` back before using it. Then add
+`exit: { factory, factory_code_hash, exit_code_hash }` to the deployment's JSON, so the keeper
+renews the factory and both codes.
+
 ## Tests
 
 ```
