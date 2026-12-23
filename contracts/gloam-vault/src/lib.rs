@@ -26,7 +26,11 @@
 //! recipient, the payment message) is a public input.
 //!
 //! Every call writes ledger keys fixed by its own arguments, never by the state it lands on:
-//! the last 256 roots live in the tree's entry, so calls simulated at the same time all apply.
+//! the last 256 roots live in the tree's entry, so calls simulated at the same time write the same
+//! entries whichever lands first. What putting notes in the tree costs does depend on the place
+//! they get (up to 31% more for `settle2`, 30% for a small `settle_many`), so a sender declares
+//! more instructions than the simulation measured. All of them write the journal, so they run one
+//! after another: a ledger has room for one private send or cash out.
 //!
 //! The owner (meant to be a multisig) can list assets and raise deposit limits or the fee
 //! only after a 3-day public notice (`queue_change`, `execute_change`); it can close deposits
@@ -201,6 +205,8 @@ pub enum Error {
     DuplicateInput = 30,
     PreparedMissing = 31,
     BadPeopleCount = 32,
+    /// A cash out to the vault itself: the money would stay here with no note behind it.
+    BadRecipient = 33,
 }
 
 #[contractevent]
@@ -794,6 +800,7 @@ impl GloamVault {
             (proof_hash.clone(), parts, root.clone(), nullifier.clone(), asset.clone(), to.clone(), amount).into_val(&env),
         );
         ensure(&env, amount > 0, Error::InvalidAmount);
+        ensure(&env, to != env.current_contract_address(), Error::BadRecipient);
         let r = field_word(&env, &root);
         let n = field_word(&env, &nullifier);
         ensure(&env, !flag(&env, &Key::Spent(nullifier.clone())), Error::AlreadySpent);

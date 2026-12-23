@@ -25,5 +25,10 @@
       "per_deposit": "10",
       "total": "100"
     }
-  ]
+  ],
+  "exit": {
+    "messenger": "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
+    "usdc": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
+  },
+  "_exit": "Cash outs to other chains: Circle's TokenMessengerMinter and USDC (developers.circle.com/cctp/references, read 23 Dec 2026). Fixed for the life of the factory. Leave the section out to deploy the vault without one."
 }

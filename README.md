@@ -16,26 +16,31 @@ recipient come from the config; the verifiers have no owner.
 
 It stops before sending anything unless:
 
-- `deploy/mainnet/build.json` is clean, the two `.wasm` files hash to it, the config pins the
-  same hashes, and the vault has no direct `transfer2`;
+- `deploy/mainnet/build.json` is clean, the four `.wasm` files (vault, verifier, exit, exit
+  factory) hash to it, the config pins the same hashes, and the vault has no direct `transfer2`;
 - the config has an owner, a fee recipient, a fee of 0 to 100 basis points and a deposit
   limit for each asset, and each asset is the Stellar asset contract of the code and issuer the
   config gives, with the decimals it reports (Circle's USDC is `CCW67TSZ…JMI75`, named
   `USDC:GA5ZSEJY…KZVN`);
-- the owner is an account no single key can act for (two or more signers, each below the
-  medium threshold, together reaching its thresholds) or a contract account;
+- the owner is an account no single key can act for or take over (two or more signers, each below
+  the medium and the high threshold, together reaching them) or a contract account;
+- the fee recipient can hold every listed asset;
+- Circle's contract in the config burns the USDC in the config (cash outs to other chains);
 - every verifier runs the recorded verifier code before the vault is given it;
-- `GLOAM_MAINNET_CONFIRM` is `deploy <vault sha, first 8> <verifier sha, first 8>`.
+- `GLOAM_MAINNET_CONFIRM` is `deploy <vault sha> <verifier sha> <config sha>`, the first 8
+  characters of each. The config holds the owner, which can never be changed, so the script prints
+  what it is about to deploy and the line to confirm it with.
 
 It then uploads the verifier code, deploys and fills the five verifiers (circuits 1, 5, 3, 6, 7),
-uploads the vault code, deploys the vault and writes `deployment.json` in its output folder.
+uploads the vault code, deploys the vault, does the same for the exit and its factory, and writes
+`deployment.json` in its output folder.
 Each finished step is recorded there, so a run that stops can be continued with the same
 `GLOAM_DEPLOY_OUT`.
 
 ```sh
 make mainnet
 GLOAM_MAINNET_RPC=<rpc> GLOAM_DEPLOY_SOURCE=<identity> \
-GLOAM_MAINNET_CONFIRM="deploy efa140ba c12f1108" tools/deploy.sh mainnet
+GLOAM_MAINNET_CONFIRM="deploy <vault> <verifier> <config>" tools/deploy.sh mainnet
 ```
 
 `tools/deploy.sh testnet` runs the same script on testnet with a throwaway Friendbot account.
@@ -50,8 +55,10 @@ After a deploy:
 - `node src/check-deployment.ts <deployment.json>` (in tools/client) checks, read-only, that
   every contract runs the recorded code, each verifier is its circuit and fully loaded, the
   vault's owner, fee, verifiers (`verifiers` and `prepared_verifiers`) and limits are the
-  deployed ones, and nothing is close to archival.
-- `node src/keeper.ts <deployment.json> [--renew]` lists every entry the vault and its
+  deployed ones, no other asset is listed, no rule change is waiting (it names one the day it is
+  queued, with three days to go), no single key can act for the owner, the exit factory has
+  Circle's contract and the recorded exit code, and nothing is close to archival.
+- `node src/keeper.ts <deployment.json> [--renew | --restore]` lists every entry the vault and its
   verifiers depend on (code, instances, blobs, tree, assets, journal records, spent and seen
   flags) and extends any under 45 days to 120 (`--min-days` changes the mark). The vault renews
   its own code, tree and assets inside a user's call once they are under 30 days, so the keeper
@@ -62,6 +69,8 @@ After a deploy:
   150 XLM and stops a run at 500 XLM. At today's mainnet rent a full renewal is about 200 XLM every
   three months: the verifier code about 80, the vault code about 50, the five circuit blobs
   (522 KB) about 65. On testnet it renewed an entry of the deployment above to 120 days.
+  `--restore` also brings back what was archived. The run fails once the tree is half full
+  (`--tree-alert` changes the mark); see [Limits of the vault](#limits-of-the-vault).
 - [stellar-mainnet-keeper.yml](.github/workflows/stellar-mainnet-keeper.yml) runs both daily
   once `deploy/mainnet/deployment.json` is committed, with the repository variable
   `GLOAM_MAINNET_RPC` and the secret `STELLAR_KEEPER_SECRET`.
@@ -83,6 +92,27 @@ Still to do before the mainnet deploy: an independent review of this build, the 
 account's signers, the fee recipient, and a keeper account. USDC has no deposit limit
 (`"none"` in the config); the owner can still close deposits at once.
 
+## Limits of the vault
+
+- **Notes.** The tree holds 1,048,576 notes for the life of the vault. A deposit takes one, a
+  private send two, and accepting a payment two more, so that is about 262,000 payments that are
+  then accepted. Nothing empties or replaces the tree: when it is full, deposits and private sends
+  stop, and every note in it can still be cashed out. Filling it on purpose costs at least
+  36,000 XLM at December 2026 fees. The plan is a new vault well before that, with the app
+  reading both, the way it already reads its earlier testnet vaults.
+- **Speed.** Every deposit, send and cash out adds a journal record to the vault, so they run one
+  after another, and one heavy proof fills most of what a ledger allows one after another: about
+  one private send or cash out per ledger (five seconds). Someone paying more for the same room
+  goes first. Gloam's relay raises its bid when its transactions are passed over.
+- **Recent roots.** A proof is made against one of the last 256 roots. In ordinary use that is
+  hours. Someone settling 256 prepared sends at once replaces them all in about a minute, for
+  60 XLM or more; a proof made too late is refused, nothing is lost, and it is made again.
+- **Dearer execution.** The network can vote to change what an instruction costs. Checking a
+  payroll uses about 95% of what a transaction may use today, a two-note send 92%, a private send
+  86% and a cash out 79%. A rise beyond that room would stop them. The verifiers are fixed, so one
+  that uses less means a new vault, and the notes in this one would wait for the network to give
+  the room back.
+
 ## Payroll, 23 December 2026
 
 One note pays up to 25 people with one proof (circuit 7,
@@ -100,8 +130,8 @@ from the vault's journal, and the last one cashed out
 - **Cost of the check.** `prepare_many` uses about 380M of the 400M instructions a transaction
   may use. Over 60 proofs the verifier's own cost stayed between 354.5M and 358.8M, so the
   room left does not depend on which proof it is, but it is only about 5%. A network vote that
-  makes execution dearer could stop payrolls (never deposits, single payments or cash outs,
-  which use less). The node declares about 4% more than it measured, so the client caps the
+  makes execution dearer would stop payrolls before single payments and cash outs, which use less
+  ([Limits of the vault](#limits-of-the-vault)). The node declares about 4% more than it measured, so the client caps the
   declared figure at the limit.
 - **Rent.** A payroll's journal entry holds every encrypted line, about 29 KB for 25 people.
   At mainnet's rent on 23 December that is about 7.3 XLM for the 120 days a new entry must be
@@ -436,7 +466,9 @@ reads, writes, events and memory are far from their limits. Per ledger (about ev
 seconds) Soroban runs 3 clusters of at most 580M instructions each and 864,000 bytes of
 transactions. A 316M verify_staged leaves no room for a second one in its cluster, so a ledger
 holds at most 3 transfer or unshield verifications, or 9 shield verifications, and that is the
-whole network's Soroban capacity, shared with everyone else.
+whole network's Soroban capacity, shared with everyone else. Those are verifications alone: calls
+that also change the vault write its journal, so they share one cluster, and a ledger holds one
+private send or cash out of a vault.
 
 ## Testnet
 
@@ -528,18 +560,20 @@ USDC it holds under those terms. A cash out pays that address, and `send` on the
 the exit there and burns, in one transaction. Anybody may call it. Other terms are another
 address, so nobody can send the money elsewhere or raise the fee. Money that comes later goes
 the same way with another `send`. The factory has no owner and no upgrade. There is also no way
-back: if Circle's contract will not take the burn, the USDC waits at the exit until it does.
+back: if Circle's contract will not take the burn, the USDC waits at the exit until it does. Over
+Circle's limit for one message, `send` burns as much as it takes and another `send` the rest. Terms
+Circle always refuses (a fee below zero, no recipient) have no address.
 Circle counts six decimals and Stellar seven, so the last digit stays at the exit.
 
 `tools/client/src/experiment-exit.ts` deploys a testnet factory (`deploy`) and runs a cash out
 from the app's testnet vault to Arc testnet and back (`run`), with throwaway keys. Records are in
 `experiments/exit`. On testnet `send` took 4.7M instructions and 0.011 XLM.
 
-To deploy a factory, build both crates (`make build`), upload `gloam_exit.wasm`, then
-`gloam_exit_factory.wasm`, and create the factory with Circle's TokenMessengerMinter, the USDC
-contract and the hash of `gloam_exit.wasm`. Read `config` back before using it. Then add
-`exit: { factory, factory_code_hash, exit_code_hash }` to the deployment's JSON, so the keeper
-renews the factory and both codes.
+`tools/deploy.sh` deploys the factory with the vault and records it in `deployment.json` as
+`exit`, so the check compares its code and `config` and the keeper renews it. An exit's address does
+not depend on the factory's exit code or Circle's contract, so a factory given a wrong one would
+hand out the same addresses and never be able to send from them. Its constructor therefore makes
+one exit and reads it back, and the script checks Circle's contract before it sends anything.
 
 ## Tests
 

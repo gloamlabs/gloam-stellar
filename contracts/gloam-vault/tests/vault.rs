@@ -461,6 +461,18 @@ fn double_spend_is_refused() {
 }
 
 #[test]
+fn a_cash_out_to_the_vault_itself_is_refused() {
+    let w = world();
+    w.shield("shield_a");
+    w.shield("shield_b");
+    let vault = w.vault.address.clone();
+    assert_eq!(w.try_unshield(&w.relayer, &Step::load("unshield_a"), &w.asset, &vault, 1000), Err(E::BadRecipient as u32));
+    // The note is untouched: it goes where its proof says.
+    assert_eq!(w.try_unshield(&w.relayer, &Step::load("unshield_a"), &w.asset, &w.recipient, 1000), Ok(995));
+    w.assert_backed();
+}
+
+#[test]
 fn cash_out_spends_the_note_for_good() {
     let w = world();
     w.shield("shield_a");

@@ -20,5 +20,10 @@
       "total": "none"
     }
   ],
-  "_limits": "Circle's USDC (its asset contract on mainnet, name read from the network on 21 Dec 2026). \"none\" is no limit: the vault is given the largest amount it can hold, because it reads 0 as closed. Else an amount in USDC. Lowering a limit is immediate, down to 0 to close deposits; raising one takes the 3-day notice."
+  "_limits": "Circle's USDC (its asset contract on mainnet, name read from the network on 21 Dec 2026). \"none\" is no limit: the vault is given the largest amount it can hold, because it reads 0 as closed. Else an amount in USDC. Lowering a limit is immediate, down to 0 to close deposits; raising one takes the 3-day notice.",
+  "exit": {
+    "messenger": "CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL",
+    "usdc": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
+  },
+  "_exit": "Cash outs to other chains: Circle's TokenMessengerMinter and USDC (developers.circle.com/cctp/references, read 23 Dec 2026). Fixed for the life of the factory. Leave the section out to deploy the vault without one."
 }

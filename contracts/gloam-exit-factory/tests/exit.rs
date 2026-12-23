@@ -48,6 +48,7 @@ enum CircleError {
     InsufficientMaxFee = 7105,
     NoTokenMessengerForDomain = 7106,
     HookDataEmpty = 7107,
+    BurnAmountExceedsLimit = 6304,
     BurnAmountTooSmall = 7118,
     MaxFeeMustBeNonNegative = 7124,
 }
@@ -55,6 +56,8 @@ enum CircleError {
 const BURNS: Symbol = symbol_short!("burns");
 const PAUSED: Symbol = symbol_short!("paused");
 const MIN_FEE: Symbol = symbol_short!("minfee");
+/// The most one message burns, once a test sets one.
+const LIMIT: Symbol = symbol_short!("limit");
 /// Take none of the approved USDC, as a changed Circle contract might.
 const IDLE: Symbol = symbol_short!("idle");
 
@@ -69,6 +72,10 @@ impl Circle {
 
     pub fn burns(env: Env) -> Vec<Burn> {
         env.storage().instance().get(&BURNS).unwrap_or(Vec::new(&env))
+    }
+
+    pub fn get_max_burn_amount_per_message(env: Env, _local_token: Address) -> i128 {
+        env.storage().instance().get(&LIMIT).unwrap_or(0)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -118,6 +125,7 @@ fn take(env: &Env, b: Burn) {
     check(get(&PAUSED) == 0, CircleError::EnforcedPause);
     check(b.domain == BASE || b.domain == 5, CircleError::NoTokenMessengerForDomain);
     check(whole > 0, CircleError::BurnAmountTooSmall);
+    check(get(&LIMIT) == 0 || b.amount <= get(&LIMIT), CircleError::BurnAmountExceedsLimit);
     check(b.max_fee >= 0, CircleError::MaxFeeMustBeNonNegative);
     check(b.max_fee < b.amount, CircleError::MaxFeeMustBeLessThanAmount);
     check(b.max_fee >= get(&MIN_FEE), CircleError::InsufficientMaxFee);
@@ -332,10 +340,44 @@ fn circle_can_never_take_it_all() {
     w.pay(&at, 1);
     assert_eq!(w.send(&t), Ok(600_010));
 
-    let negative = Terms { max_fee: -1, ..w.terms() };
-    let at = w.address(&negative);
-    w.pay(&at, 25_000_000);
-    assert_eq!(w.send(&negative), Err(CircleError::MaxFeeMustBeNonNegative as u32));
+}
+
+#[test]
+fn terms_circle_always_refuses_have_no_address() {
+    let w = world();
+    for bad in [Terms { max_fee: -1, ..w.terms() }, Terms { recipient: w.bytes(0), ..w.terms() }] {
+        let r = w.f().try_address(&bad.domain, &bad.recipient, &bad.max_fee, &bad.hook, &bad.salt);
+        assert_eq!(code(r.unwrap_err().unwrap()), 3, "nothing can be paid to it");
+        assert_eq!(w.send(&bad), Err(3));
+    }
+}
+
+#[test]
+fn more_than_circle_burns_at_once_goes_in_parts() {
+    let w = world();
+    let t = w.terms();
+    let at = w.address(&t);
+    w.circle().set(&LIMIT, &10_000_005); // not a whole CCTP unit either
+    w.pay(&at, 25_000_010);
+    assert_eq!(w.send(&t), Ok(10_000_000));
+    assert_eq!(w.usdc().allowance(&at, &w.circle), 0);
+    assert_eq!(w.send(&t), Ok(10_000_000));
+    // Circle lowers it with money on its way.
+    w.circle().set(&LIMIT, &4_000_000);
+    assert_eq!(w.exit(&at).burn(), 4_000_000);
+    assert_eq!(w.send(&t), Ok(1_000_010));
+    assert_eq!(w.send(&t), Err(NOTHING_TO_SEND));
+    // Exactly the limit and one more unit, which anyone can add: the unit waits, the rest leaves.
+    w.pay(&at, 4_000_010);
+    assert_eq!(w.send(&t), Ok(4_000_000));
+    assert_eq!(w.send(&t), Err(NOT_ABOVE_FEE));
+    // Under the fee it can never leave whole, so it waits for a higher limit.
+    w.circle().set(&LIMIT, &600_000);
+    w.pay(&at, 9_000_000);
+    assert_eq!(w.send(&t), Err(NOT_ABOVE_FEE));
+    w.circle().set(&LIMIT, &0);
+    assert_eq!(w.send(&t), Ok(9_000_010));
+    assert_eq!(w.circle().burns().len(), 6);
 }
 
 #[test]
@@ -397,6 +439,18 @@ fn nobody_can_put_other_terms_at_an_address() {
     let again = w.env.try_invoke_contract::<(), soroban_sdk::Error>(&at, &Symbol::new(&w.env, "__constructor"), soroban_sdk::vec![&w.env, soroban_sdk::IntoVal::into_val(&terms, &w.env)]);
     assert!(again.is_err());
     assert_eq!(w.exit(&at).terms().recipient, t.recipient);
+}
+
+#[test]
+fn a_factory_needs_the_exit_code() {
+    let w = world();
+    let made = |code: BytesN<32>| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.env.register(factory::WASM, (w.circle.clone(), w.usdc.clone(), code)))).is_ok()
+    };
+    assert!(made(w.f().config().exit_code));
+    assert!(!made(w.bytes(0x11)), "code nobody uploaded");
+    let other = w.env.deployer().upload_contract_wasm(factory::WASM);
+    assert!(!made(other), "code that is not an exit");
 }
 
 /// What each path costs under the network's own metering, with Circle's stand-in in place of
