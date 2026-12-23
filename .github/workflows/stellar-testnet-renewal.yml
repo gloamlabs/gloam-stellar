@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        vault: ["app", "previous", "legacy"]
+        vault: ["app", "december", "previous", "legacy"]
     env:
       STELLAR_VAULT: ${{ matrix.vault }}
     runs-on: ubuntu-latest

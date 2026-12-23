@@ -140,9 +140,10 @@ rehearsal, on 20 December (testnet/rehearsal/2026-12-19T23-13-52Z), completed bo
 vault `a063ff2b…` and verifier `e4f30cfc…`. A replayed two-input proof is refused for its
 existing outputs and a replayed settlement for its consumed receipt.
 
-The app's testnet vault is now that build: `CA27TNJS…` ([app-testnet.json](experiments/two-input/app-testnet.json),
-ledger 6339826), on the rehearsal's verifiers, with the previous app vault's caps (10 per
-deposit, 100 in all, per asset) and no fee. The app opens a backup for an earlier vault
+The app's testnet vault from then until payroll was that build: `CA27TNJS…`
+([december-testnet.json](experiments/two-input/december-testnet.json), ledger 6339826). Since
+23 December it is the build with payroll: `CDFAOUIU…` ([app-testnet.json](experiments/two-input/app-testnet.json),
+ledger 6405575), with the same caps (10 per deposit, 100 in all, per asset) and no fee. The app opens a backup for an earlier vault
 withdrawal only.
 
 ### What an operation costs
