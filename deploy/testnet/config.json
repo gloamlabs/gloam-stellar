@@ -2,8 +2,10 @@
   "network": "testnet",
   "_about": "tools/deploy.sh testnet: the mainnet script's own run on testnet, with the testnet app vault's assets and caps.",
   "build": {
-    "vault_sha256": "efa140babe33271bd4340588d0ce50a543d6bf28b8af87ceac354396145a2f04",
-    "verifier_sha256": "c12f11088f5403b57df8c6f707c87608dfdd16fde8c5739f9943172f43b5f62a"
+    "vault_sha256": "d1b81172980e5400e3826e7b2edda689f4363e5f42eb6e76d905656c32e6ae96",
+    "verifier_sha256": "c12f11088f5403b57df8c6f707c87608dfdd16fde8c5739f9943172f43b5f62a",
+    "exit_sha256": "c0a78951f7f27aed6e8fbedacf143e319792093478bc4c3624210fb2c3dba19a",
+    "exit_factory_sha256": "fd1342dc4a0323e5416638024fac817d0301b63391a00f8c9fede37cca5fc638"
   },
   "owner": "GC3F2W6TWFEPO37SGQ7FKLSDCDWHPYXWQI2CRAMBNTOD3QLVPCUVFTA7",
   "fee_bps": 50,
@@ -25,5 +27,10 @@
       "per_deposit": "10",
       "total": "100"
     }
-  ]
+  ],
+  "exit": {
+    "messenger": "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
+    "usdc": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
+  },
+  "_exit": "Cash outs to other chains: Circle's TokenMessengerMinter and USDC (developers.circle.com/cctp/references, read 23 Dec 2026). Fixed for the life of the factory. Leave the section out to deploy the vault without one."
 }

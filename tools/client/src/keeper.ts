@@ -5,7 +5,13 @@
 //
 //   node src/keeper.ts <deployment.json> [--rpc <url>]            inspect (read-only)
 //   node src/keeper.ts <deployment.json> [--rpc <url>] --renew    extend what is due
+//   node src/keeper.ts <deployment.json> [--rpc <url>] --restore  also bring back what was archived
 //   --min-days <n>                                                 count as due under n days (default 45)
+//   --tree-alert <percent>                                         how full the tree may be (default 50)
+//
+// The tree holds 1,048,576 notes for the life of the vault and cannot be emptied or replaced; when
+// it is full, deposits and private sends stop and only cash outs go on. Past the alert the run
+// fails until the figure is raised, so a new vault is started long before that.
 //
 // Renewing pays from STELLAR_KEEPER_SECRET on mainnet (an account that only pays rent; it
 // holds no role in the vault) and from a fresh Friendbot account on testnet. Spending caps:
@@ -13,10 +19,11 @@
 // (default 500). A batch over the first is skipped and the run goes on; past the second it stops.
 // The code, instances, blobs, tree and assets are renewed first, before the journal is read, and
 // nothing that goes wrong with one part stops the rest. Exit code 1: something needs a person
-// (an archived entry, a skipped batch, a failed read or send). Exit code 2 from an inspection:
-// something is due.
+// (an archived entry, a skipped batch, a failed read or send, a filling tree). Exit code 2 from an
+// inspection: something is due.
 import { readFileSync } from "node:fs";
 import { Account, Address, Keypair, Networks, Operation, SorobanDataBuilder, TransactionBuilder, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { busy } from "./busy.ts";
 import { TESTNET } from "./stellar.ts";
 import { vaultEntries } from "./renewal.ts";
 
@@ -27,6 +34,8 @@ export const DUE = 45 * DAY;
 /** ...up to this many (the vault's KEEP_TTL, and mainnet's minimum for a new entry). */
 export const EXTEND_TO = 120 * DAY;
 const STROOPS = 10_000_000n;
+/** Notes the vault's tree holds (contracts/gloam-vault/src/tree.rs: DEPTH 20). */
+const CAPACITY = 1 << 20;
 // At mainnet rent on 21 Dec 2026 (tools/fees.py), taking everything from 30 days back to 120
 // costs about 200 XLM (from 45 days, about 165): the verifier code about 80 in one transaction,
 // the vault code about 50, the blobs about 65. Rent rises with the network's state size, hence
@@ -40,9 +49,10 @@ const xlm = (name: string, fallback: bigint) => {
 export const MAX_BATCH_XLM = xlm("GLOAM_KEEPER_MAX_TX_XLM", 150n);
 export const MAX_RUN_XLM = xlm("GLOAM_KEEPER_MAX_RUN_XLM", 500n);
 
-const usage = "Usage: node src/keeper.ts <deployment.json> [--rpc <url>] [--min-days <n>] [--renew]";
+const usage = "Usage: node src/keeper.ts <deployment.json> [--rpc <url>] [--min-days <n>] [--tree-alert <percent>] [--renew | --restore]";
 const args = process.argv.slice(2);
-const renew = args.includes("--renew");
+const restore = args.includes("--restore");
+const renew = restore || args.includes("--renew");
 const option = (name: string) => {
   const i = args.indexOf(name);
   if (i === -1) return undefined;
@@ -53,7 +63,9 @@ const option = (name: string) => {
 };
 const rpcArg = option("--rpc");
 const minDays = option("--min-days");
-const rest = args.filter((a) => a !== "--renew");
+const treeAlert = Number(option("--tree-alert") ?? 50);
+if (!(treeAlert > 0 && treeAlert <= 100)) throw Error("--tree-alert must be a percentage above 0, up to 100");
+const rest = args.filter((a) => a !== "--renew" && a !== "--restore");
 const file = rest[0];
 if (!file || rest.length !== 1) throw Error(usage);
 // Renew early with --min-days (say, before a long absence); never past the extension target.
@@ -66,19 +78,6 @@ const url = rpcArg ?? (d.network === "testnet" ? TESTNET.rpcUrl : process.env.GL
 if (!url) throw Error("Mainnet: pass --rpc or set GLOAM_MAINNET_RPC");
 const server = new rpc.Server(url);
 if ((await server.getNetwork()).passphrase !== passphrase) throw Error("The RPC is on another network");
-
-/** Retry what an overloaded RPC turns away (it changes nothing), up to five times. */
-async function busy<T>(f: () => Promise<T>): Promise<T> {
-  for (let i = 0; ; i++) {
-    try {
-      return await f();
-    } catch (e) {
-      const code = (e as { code?: number }).code;
-      if (i === 4 || (code !== -32004 && code !== 429)) throw e;
-      await new Promise((r) => setTimeout(r, 3000 * (i + 1)));
-    }
-  }
-}
 
 const reader = new Account(Keypair.random().publicKey(), "0");
 const problems: string[] = [];
@@ -127,30 +126,6 @@ byId(core, vaultEntries(d.contract, assets, []));
 const exits = d.exit as { factory: string; factory_code_hash: string; exit_code_hash: string } | undefined;
 if (exits) byId(core, [instanceKey(exits.factory), codeKey(exits.factory_code_hash), codeKey(exits.exit_code_hash)]);
 
-// The journal, newest first. The read follows each record's link to the one before, so
-// payments landing meanwhile only add newer records, which this run does not need.
-const journal = new Map<string, xdr.LedgerKey>();
-let count = -1;
-try {
-  const records: unknown[] = [];
-  const zero = Buffer.alloc(32);
-  let cursor = zero;
-  do {
-    const sim = await simulate(d.contract, "history", [xdr.ScVal.scvBytes(cursor)]);
-    const [total, , entries, next] = scValToNative(sim.result!.retval);
-    if (!Number.isSafeInteger(total) || !Array.isArray(entries) || !(next instanceof Uint8Array)) throw Error("invalid history");
-    if (count === -1) count = total;
-    records.push(...entries);
-    cursor = Buffer.from(next);
-    for (const k of footprint(sim)) if (!core.has(k.toXDR("base64"))) journal.set(k.toXDR("base64"), k);
-  } while (!cursor.equals(zero) && records.length <= count);
-  if (records.length !== count) throw Error(`read ${records.length} journal records, the vault counts ${count}`);
-  for (const k of vaultEntries(d.contract, assets, records)) if (!core.has(k.toXDR("base64"))) journal.set(k.toXDR("base64"), k);
-} catch (e) {
-  fail(`journal not read (${(e as Error).message}); renewing the core only`);
-  journal.clear();
-}
-
 // What each entry is, and how long it has left.
 const codes = new Set([d.code_hash, d.verifier_code_hash, ...(exits ? [exits.factory_code_hash, exits.exit_code_hash] : [])]);
 type Row = { key: xdr.LedgerKey; what: string; left: number | null };
@@ -181,20 +156,143 @@ async function classify(keys: Map<string, xdr.LedgerKey>): Promise<Row[]> {
   }
   return rows;
 }
-const coreRows = await classify(core);
-const journalRows = await classify(journal);
-const all = [...coreRows, ...journalRows];
-const count_ = (p: string) => coreRows.filter((r) => r.what.startsWith(p)).length;
-if (count_("Instance") !== verifiers.size + (exits ? 2 : 1) || count_("Blob") < verifiers.size || count_("Tree") !== 1 || count_("Code") !== (exits ? 4 : 2))
-  fail("the core footprint is incomplete");
-// An archived entry cannot be extended, only restored (the next call that touches it pays).
-const archived = all.filter((r) => r.left === null || r.left <= 0);
-if (archived.length) fail("archived, restore needed: " + archived.map((r) => r.what).join(", "));
 const isDue = (r: Row) => r.left !== null && r.left > 0 && r.left < due;
+const isArchived = (r: Row) => r.left === null || r.left <= 0;
+
+// Sending: one account pays, asked for only when there is something to send.
+const heavy = (k: xdr.LedgerKey) => k.type === "contractCode" ||
+  (k.type === "contractData" && k.value.key.type === "scvVec" && scValToNative(k.value.key)[0] === "Blob");
+let spent = 0n, renewed = 0, restored = 0, stopped = false;
+let signer: Keypair | undefined;
+async function payer(): Promise<Keypair> {
+  if (signer) return signer;
+  if (d.network === "mainnet") {
+    const secret = process.env.STELLAR_KEEPER_SECRET;
+    if (!secret) throw Error("Set STELLAR_KEEPER_SECRET to the keeper account's secret");
+    return (signer = Keypair.fromSecret(secret));
+  }
+  const fresh = Keypair.random();
+  await server.fundAddress(fresh.publicKey(), TESTNET.friendbot!);
+  return (signer = fresh);
+}
+/** Extend these entries, or restore archived ones: code and blobs one per transaction (they are
+ *  large), the rest sixteen at a time. */
+async function send(keys: xdr.LedgerKey[], how: "renewal" | "restore") {
+  const batches = keys.filter(heavy).map((k) => [k]);
+  const small = keys.filter((k) => !heavy(k));
+  for (let i = 0; i < small.length; i += 16) batches.push(small.slice(i, i + 16));
+  for (const batch of batches) {
+    if (stopped) return;
+    try {
+      const from = await payer();
+      const data = new SorobanDataBuilder();
+      const tx = new TransactionBuilder(await busy(() => server.getAccount(from.publicKey())), {
+        fee: "1000", networkPassphrase: passphrase!,
+        sorobanData: (how === "renewal" ? data.setReadOnly(batch) : data.setReadWrite(batch)).build(),
+      }).addOperation(how === "renewal" ? Operation.extendFootprintTtl({ extendTo: EXTEND_TO }) : Operation.restoreFootprint({})).setTimeout(120).build();
+      const ready = await busy(() => server.prepareTransaction(tx));
+      const fee = BigInt(ready.fee);
+      if (fee > MAX_BATCH_XLM * STROOPS) {
+        fail(`skipped ${batch.length} entries: the ${how} would cost ${Number(fee) / 1e7} XLM, over ${MAX_BATCH_XLM} XLM (raise GLOAM_KEEPER_MAX_TX_XLM if rent rose)`);
+        continue;
+      }
+      if (spent + fee > MAX_RUN_XLM * STROOPS) {
+        fail(`stopped: this run would pass ${MAX_RUN_XLM} XLM after ${Number(spent) / 1e7} XLM`);
+        stopped = true;
+        return;
+      }
+      ready.sign(from);
+      const hash = Buffer.from(ready.hash()).toString("hex");
+      const sent = await server.sendTransaction(ready);
+      if (sent.status !== "PENDING") {
+        fail(`${how} ${hash} not accepted (${sent.status})`);
+        continue;
+      }
+      // From here it may land whatever the answers say, so it counts against the run's cap.
+      spent += fee;
+      const result = await server.pollTransaction(hash);
+      if (result.status !== "SUCCESS") {
+        fail(`${how} ${hash} not confirmed (${result.status})`);
+        continue;
+      }
+      const check = await busy(() => server.getLedgerEntries(...batch));
+      const until = how === "renewal" ? result.ledger + EXTEND_TO - 1 : result.ledger + 1;
+      if (check.entries.length !== batch.length || check.entries.some((e) => (e.liveUntilLedgerSeq ?? 0) < until))
+        fail(`${how} ${hash} landed but an entry did not reach its target`);
+      else if (how === "renewal") renewed += batch.length;
+      else restored += batch.length;
+      console.error(`${how === "renewal" ? "renewed" : "restored"} ${batch.length} entries, tx ${hash}, ${fee} stroops`);
+    } catch (e) {
+      fail(`a ${how} of ${batch.length} entries failed: ${(e as Error).message}`);
+    }
+  }
+}
+/** Look at one part of what the vault depends on, and in a renewing run renew it. */
+async function part(name: string, keys: Map<string, xdr.LedgerKey>): Promise<Row[]> {
+  let rows: Row[];
+  try {
+    rows = await classify(keys);
+    if (restore && rows.some(isArchived)) {
+      await send(rows.filter(isArchived).map((r) => r.key), "restore");
+      rows = await classify(keys);
+    }
+  } catch (e) {
+    fail(`${name} not looked at (${(e as Error).message})`);
+    return [];
+  }
+  // An archived entry cannot be extended, only restored (--restore, or the next call that uses it).
+  const archived = rows.filter(isArchived);
+  if (archived.length) fail("archived, restore needed: " + archived.map((r) => r.what).join(", "));
+  if (renew) await send(rows.filter(isDue).map((r) => r.key), "renewal");
+  return rows;
+}
+
+const coreRows = await part("the core", core);
+const count_ = (p: string) => coreRows.filter((r) => r.what.startsWith(p)).length;
+if (coreRows.length && (count_("Instance") !== verifiers.size + (exits ? 2 : 1) || count_("Blob") < verifiers.size || count_("Tree") !== 1 || count_("Code") !== (exits ? 4 : 2)))
+  fail("the core footprint is incomplete");
+
+// How much of the tree is used.
+let treeUsed: number | null = null;
+try {
+  const next = scValToNative((await simulate(d.contract, "next_index")).result!.retval);
+  if (!Number.isSafeInteger(next) || next < 0) throw Error("invalid next_index");
+  treeUsed = +((next / CAPACITY) * 100).toFixed(2);
+  if (treeUsed >= treeAlert) fail(`the tree is ${treeUsed}% full (${next} of ${CAPACITY} notes): start the next vault, then raise --tree-alert`);
+} catch (e) {
+  fail(`tree not read (${(e as Error).message})`);
+}
+
+// The journal, newest first. The read follows each record's link to the one before, so
+// payments landing meanwhile only add newer records, which this run does not need.
+const journal = new Map<string, xdr.LedgerKey>();
+let count = -1;
+try {
+  const records: unknown[] = [];
+  const zero = Buffer.alloc(32);
+  let cursor = zero;
+  do {
+    const sim = await simulate(d.contract, "history", [xdr.ScVal.scvBytes(cursor)]);
+    const [total, , entries, next] = scValToNative(sim.result!.retval);
+    if (!Number.isSafeInteger(total) || !Array.isArray(entries) || !(next instanceof Uint8Array)) throw Error("invalid history");
+    if (count === -1) count = total;
+    records.push(...entries);
+    cursor = Buffer.from(next);
+    for (const k of footprint(sim)) if (!core.has(k.toXDR("base64"))) journal.set(k.toXDR("base64"), k);
+  } while (!cursor.equals(zero) && records.length <= count);
+  if (records.length !== count) throw Error(`read ${records.length} journal records, the vault counts ${count}`);
+  for (const k of vaultEntries(d.contract, assets, records)) if (!core.has(k.toXDR("base64"))) journal.set(k.toXDR("base64"), k);
+} catch (e) {
+  fail(`journal not read (${(e as Error).message}); renewing the core only`);
+  journal.clear();
+}
+
+const journalRows = await part("the journal", journal);
+const all = [...coreRows, ...journalRows];
 const live = all.filter((r) => r.left !== null && r.left > 0).map((r) => r.left!);
 console.log(JSON.stringify({
   network: d.network, contract: d.contract, records: count, entries: all.length,
-  due: all.filter(isDue).length, archived: archived.map((r) => r.what),
+  due: all.filter(isDue).length, archived: all.filter(isArchived).map((r) => r.what), treeUsedPercent: treeUsed,
   leastDaysLeft: live.length ? +(Math.min(...live) / DAY).toFixed(1) : null,
 }, null, 2));
 if (!renew) {
@@ -202,68 +300,7 @@ if (!renew) {
   process.exit();
 }
 
-// Renew: the core first, then the journal; code and blobs one per transaction (they are
-// large), the rest sixteen at a time.
-const heavy = (k: xdr.LedgerKey) => k.type === "contractCode" ||
-  (k.type === "contractData" && k.value.key.type === "scvVec" && scValToNative(k.value.key)[0] === "Blob");
-const batches: xdr.LedgerKey[][] = [];
-for (const rows of [coreRows, journalRows]) {
-  const dueKeys = rows.filter(isDue).map((r) => r.key);
-  batches.push(...dueKeys.filter(heavy).map((k) => [k]));
-  const small = dueKeys.filter((k) => !heavy(k));
-  for (let i = 0; i < small.length; i += 16) batches.push(small.slice(i, i + 16));
-}
-let spent = 0n, renewed = 0;
-if (batches.length) {
-  let signer: Keypair;
-  if (d.network === "mainnet") {
-    const secret = process.env.STELLAR_KEEPER_SECRET;
-    if (!secret) throw Error("Set STELLAR_KEEPER_SECRET to the keeper account's secret");
-    signer = Keypair.fromSecret(secret);
-  } else {
-    signer = Keypair.random();
-    await server.fundAddress(signer.publicKey(), TESTNET.friendbot!);
-  }
-  for (const batch of batches) {
-    try {
-      const tx = new TransactionBuilder(await busy(() => server.getAccount(signer.publicKey())), {
-        fee: "1000", networkPassphrase: passphrase,
-        sorobanData: new SorobanDataBuilder().setReadOnly(batch).build(),
-      }).addOperation(Operation.extendFootprintTtl({ extendTo: EXTEND_TO })).setTimeout(120).build();
-      const ready = await busy(() => server.prepareTransaction(tx));
-      const fee = BigInt(ready.fee);
-      if (fee > MAX_BATCH_XLM * STROOPS) {
-        fail(`skipped ${batch.length} entries: the renewal would cost ${Number(fee) / 1e7} XLM, over ${MAX_BATCH_XLM} XLM (raise GLOAM_KEEPER_MAX_TX_XLM if rent rose)`);
-        continue;
-      }
-      if (spent + fee > MAX_RUN_XLM * STROOPS) {
-        fail(`stopped: this run would pass ${MAX_RUN_XLM} XLM after ${Number(spent) / 1e7} XLM`);
-        break;
-      }
-      ready.sign(signer);
-      const hash = Buffer.from(ready.hash()).toString("hex");
-      const sent = await server.sendTransaction(ready);
-      if (sent.status !== "PENDING") {
-        fail(`renewal ${hash} not accepted (${sent.status})`);
-        continue;
-      }
-      const result = await server.pollTransaction(hash);
-      if (result.status !== "SUCCESS") {
-        fail(`renewal ${hash} not confirmed (${result.status})`);
-        continue;
-      }
-      spent += fee;
-      const check = await busy(() => server.getLedgerEntries(...batch));
-      if (check.entries.length !== batch.length || check.entries.some((e) => (e.liveUntilLedgerSeq ?? 0) < result.ledger + EXTEND_TO - 1))
-        fail(`renewal ${hash} landed but an entry did not reach its target`);
-      else renewed += batch.length;
-      console.error(`renewed ${batch.length} entries, tx ${hash}, ${fee} stroops`);
-    } catch (e) {
-      fail(`a renewal of ${batch.length} entries failed: ${(e as Error).message}`);
-    }
-  }
-}
-console.error(`Renewed ${renewed} entries for ${spent} stroops (${Number(spent) / 1e7} XLM)`);
+console.error(`Renewed ${renewed} entries${restored ? ` and restored ${restored}` : ""} for ${spent} stroops (${Number(spent) / 1e7} XLM)`);
 if (problems.length) {
   console.error(`\n${problems.length} problem(s) need a look.`);
   process.exitCode = 1;

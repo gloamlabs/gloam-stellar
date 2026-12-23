@@ -2,8 +2,10 @@
   "network": "mainnet",
   "_about": "What tools/deploy.sh mainnet deploys. Empty fields are decisions still to make; the script refuses until they are filled.",
   "build": {
-    "vault_sha256": "efa140babe33271bd4340588d0ce50a543d6bf28b8af87ceac354396145a2f04",
-    "verifier_sha256": "c12f11088f5403b57df8c6f707c87608dfdd16fde8c5739f9943172f43b5f62a"
+    "vault_sha256": "d1b81172980e5400e3826e7b2edda689f4363e5f42eb6e76d905656c32e6ae96",
+    "verifier_sha256": "c12f11088f5403b57df8c6f707c87608dfdd16fde8c5739f9943172f43b5f62a",
+    "exit_sha256": "c0a78951f7f27aed6e8fbedacf143e319792093478bc4c3624210fb2c3dba19a",
+    "exit_factory_sha256": "fd1342dc4a0323e5416638024fac817d0301b63391a00f8c9fede37cca5fc638"
   },
   "owner": "",
   "_owner": "A Stellar account with two or more signers, each below the medium threshold (or a contract account). Fixed for the life of the vault.",
@@ -20,5 +22,10 @@
       "total": "none"
     }
   ],
-  "_limits": "Circle's USDC (its asset contract on mainnet, name read from the network on 21 Dec 2026). \"none\" is no limit: the vault is given the largest amount it can hold, because it reads 0 as closed. Else an amount in USDC. Lowering a limit is immediate, down to 0 to close deposits; raising one takes the 3-day notice."
+  "_limits": "Circle's USDC (its asset contract on mainnet, name read from the network on 21 Dec 2026). \"none\" is no limit: the vault is given the largest amount it can hold, because it reads 0 as closed. Else an amount in USDC. Lowering a limit is immediate, down to 0 to close deposits; raising one takes the 3-day notice.",
+  "exit": {
+    "messenger": "CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL",
+    "usdc": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
+  },
+  "_exit": "Cash outs to other chains: Circle's TokenMessengerMinter and USDC (developers.circle.com/cctp/references, read 23 Dec 2026). Fixed for the life of the factory. Leave the section out to deploy the vault without one."
 }

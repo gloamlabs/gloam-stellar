@@ -9,11 +9,14 @@
 #   GLOAM_MAINNET_RPC       an RPC endpoint (https://developers.stellar.org/docs/data/rpc/rpc-providers)
 #   GLOAM_DEPLOY_SOURCE     the paying account: a `stellar keys` identity, or a G address with
 #                           GLOAM_DEPLOY_SIGN=--sign-with-ledger (or --sign-with-lab)
-#   GLOAM_MAINNET_CONFIRM   "deploy <vault sha256, first 8> <verifier sha256, first 8>"
+#   GLOAM_MAINNET_CONFIRM   "deploy <vault sha256, first 8> <verifier sha256, first 8> <config sha256, first 8>"
+#                           The config holds what can never be changed (the owner) and the fee and
+#                           limits, so the confirmation names it too; the script prints it all first.
 #
 # The payer only pays: the vault's owner and fee recipient come from the config, and the
 # verifiers have no owner at all. On mainnet the owner must be an account no single key can
-# act for (two or more signers, each below the medium threshold) or a contract account.
+# act for or take over (two or more signers, each below the medium and the high threshold) or a
+# contract account.
 #
 # Resumable: every finished step writes its result to the output folder (GLOAM_DEPLOY_OUT,
 # default deploy/<network>/run-<time>); run again with the same folder to carry on.
@@ -29,6 +32,8 @@ CONFIG=${2:-deploy/$NET/config.json}
 BUILD=deploy/mainnet/build.json
 VAULT_WASM=target/wasm32v1-none/release/gloam_vault.wasm
 VERIFIER_WASM=target/wasm32v1-none/release/gloam_pq_verifier.wasm
+EXIT_WASM=target/wasm32v1-none/release/gloam_exit.wasm
+FACTORY_WASM=target/wasm32v1-none/release/gloam_exit_factory.wasm
 PUBLIC="Public Global Stellar Network ; September 2015"
 OUT=${GLOAM_DEPLOY_OUT:-deploy/$NET/run-$(date -u +%Y-%m-%dT%H-%M-%SZ)}
 TMP=$(mktemp -d)
@@ -53,14 +58,42 @@ read -r VAULT_SHA VERIFIER_SHA DIRTY < <(python3 -c "import json; d=json.load(op
 [ "$(shasum -a 256 "$VERIFIER_WASM" | cut -d' ' -f1)" = "$VERIFIER_SHA" ] || die "the verifier file is not the recorded build (make mainnet, then compare)"
 python3 -c "import json; d=json.load(open('$BUILD')); assert 'transfer2' not in d['vault']['functions'], 'not the mainnet build'" \
   || die "the recorded vault has a direct two-input send: not the mainnet build"
-say "build: vault ${VAULT_SHA:0:12} verifier ${VERIFIER_SHA:0:12}"
+# Cash outs to other chains, when the config has them: the exit and its factory, pinned the same way.
+MESSENGER=$(cfg "d.get('exit',{}).get('messenger')")
+EXIT_USDC=$(cfg "d.get('exit',{}).get('usdc')")
+EXIT_SHA="" FACTORY_SHA=""
+if [ -n "$MESSENGER" ]; then
+  read -r EXIT_SHA FACTORY_SHA < <(python3 -c "import json; d=json.load(open('$BUILD')); print(d['exit']['sha256'], d['exit_factory']['sha256'])")
+  [ "$EXIT_SHA" = "$(cfg "d['build'].get('exit_sha256')")" ] || die "build.json's exit is not the one the config pins"
+  [ "$FACTORY_SHA" = "$(cfg "d['build'].get('exit_factory_sha256')")" ] || die "build.json's exit factory is not the one the config pins"
+  [ "$(shasum -a 256 "$EXIT_WASM" | cut -d' ' -f1)" = "$EXIT_SHA" ] || die "the exit file is not the recorded build (make mainnet, then compare)"
+  [ "$(shasum -a 256 "$FACTORY_WASM" | cut -d' ' -f1)" = "$FACTORY_SHA" ] || die "the exit factory file is not the recorded build (make mainnet, then compare)"
+  [ "$(cfg "any(l['asset'] == d['exit']['usdc'] for l in d['limits'])")" = True ] || die "the exit's USDC is not an asset the vault lists"
+fi
+say "build: vault ${VAULT_SHA:0:12} verifier ${VERIFIER_SHA:0:12}${EXIT_SHA:+ exit ${EXIT_SHA:0:12} factory ${FACTORY_SHA:0:12}}"
 
 # ---------------------------------------------------------------- network and payer
 if [ "$NET" = mainnet ]; then
   [ -n "${GLOAM_MAINNET_RPC:-}" ] || die "set GLOAM_MAINNET_RPC"
   [ -n "${GLOAM_DEPLOY_SOURCE:-}" ] || die "set GLOAM_DEPLOY_SOURCE"
-  [ "${GLOAM_MAINNET_CONFIRM:-}" = "deploy ${VAULT_SHA:0:8} ${VERIFIER_SHA:0:8}" ] \
-    || die "set GLOAM_MAINNET_CONFIRM=\"deploy ${VAULT_SHA:0:8} ${VERIFIER_SHA:0:8}\" once the review and config are signed off"
+  [ -z "$(git status --porcelain -- "$CONFIG" "$BUILD")" ] || die "$CONFIG or $BUILD has uncommitted changes"
+  CONFIG_SHA=$(shasum -a 256 "$CONFIG" | cut -c1-8)
+  python3 - "$CONFIG" <<'EOF' >&2
+import json, sys
+d = json.load(open(sys.argv[1]))
+print(f"\nWhat this deploys, from {sys.argv[1]}:")
+print(f"  owner          {d['owner'] or '(empty)'}   fixed for the life of the vault")
+print(f"  fee            {d['fee_bps']} basis points of a cash out, to {d['fee_recipient'] or '(empty)'}")
+for l in d["limits"]:
+    print(f"  {l['symbol']:<14} {l['asset']} ({l['name']})")
+    print(f"                 per deposit {l['per_deposit']}, in all {l['total']}")
+x = d.get("exit")
+print(f"  other chains   " + (f"through Circle's {x['messenger']}" if x else "none"))
+print()
+EOF
+  CONFIRM="deploy ${VAULT_SHA:0:8} ${VERIFIER_SHA:0:8} $CONFIG_SHA"
+  [ "${GLOAM_MAINNET_CONFIRM:-}" = "$CONFIRM" ] \
+    || die "set GLOAM_MAINNET_CONFIRM=\"$CONFIRM\" once the review and the settings above are signed off"
   NETARGS=(--rpc-url "$GLOAM_MAINNET_RPC" --network-passphrase "$PUBLIC")
   SRC=$GLOAM_DEPLOY_SOURCE
   # shellcheck disable=SC2206
@@ -117,8 +150,9 @@ while read -r ASSET NAME DECIMALS; do
   [ "$GOT" = "$DECIMALS" ] || die "asset $NAME has $GOT decimals, the config says $DECIMALS"
 done <"$TMP/assets"
 
-# Nobody holding one key can act as the owner: two or more signers, each below the medium
-# threshold (what Soroban checks for an account's authorization), and together able to reach
+# Nobody holding one key can act as the owner or become it: two or more signers, each below the
+# medium threshold (what Soroban checks for an account's authorization) and below the high one
+# (what changing the signers takes), and together able to reach
 # the medium and high thresholds, so the owner can still sign. A contract owner is a smart
 # account and is checked by whoever reviews its code.
 owner_check() {
@@ -136,7 +170,9 @@ print(f"owner: {len(signers)} signers, weights {total} in all (largest {top}), t
 if total < max(med, high):
     print("owner: its signers together cannot reach its thresholds, so it could never sign", file=sys.stderr)
     sys.exit(1)
-sys.exit(0 if len(signers) >= 2 and top < med else 1)
+if med <= top or high <= top:
+    print("owner: one of its keys alone reaches a threshold (medium: act as the owner, high: change its signers)", file=sys.stderr)
+sys.exit(0 if len(signers) >= 2 and top < min(med, high) else 1)
 EOF
 }
 if ! owner_check; then
@@ -145,6 +181,20 @@ if ! owner_check; then
   else
     die "the owner $OWNER must need two or more of its keys, and be able to sign (set up its signers first)"
   fi
+fi
+
+# The fee recipient can hold every listed asset, or collect_fees fails until it can.
+while read -r ASSET NAME DECIMALS; do
+  OK=$(stellar contract invoke --id "$ASSET" --source-account "$SRC" "${NETARGS[@]}" --send no -- authorized --id "$FEE_TO" 2>/dev/null) || OK=""
+  [ "$OK" = true ] && continue
+  [ "$NET" = mainnet ] && die "the fee recipient $FEE_TO cannot hold $NAME yet (open the account and add its trustline)"
+  say "note: the fee recipient cannot hold $NAME yet, so fees cannot be collected until it can"
+done <"$TMP/assets"
+
+# Circle's contract takes this USDC (0 is a token it does not know). The factory keeps both for good.
+if [ -n "$MESSENGER" ]; then
+  MOST=$(stellar contract invoke --id "$MESSENGER" --source-account "$SRC" "${NETARGS[@]}" --send no -- get_max_burn_amount_per_message --local_token "$EXIT_USDC" 2>/dev/null | tr -d '"') || MOST=""
+  [[ "$MOST" =~ ^[1-9][0-9]*$ ]] || die "the exit's messenger $MESSENGER does not burn $EXIT_USDC"
 fi
 
 # ---------------------------------------------------------------- sending, recorded
@@ -230,9 +280,23 @@ if [ ! -s "$OUT/vault.id" ]; then
   echo "$id" >"$OUT/vault.id"
 fi
 
-python3 - "$OUT" "$NET" "$PASS" "$VAULT_SHA" "$VERIFIER_SHA" "$OWNER" "$FEE_BPS" "$FEE_TO" "$LIMITS" "$(git rev-parse HEAD)" <<'EOF'
+# ---------------------------------------------------------------- cash outs to other chains
+if [ -n "$MESSENGER" ]; then
+  if [ ! -s "$OUT/exit-factory.id" ]; then
+    [ -f "$OUT/exit-code" ] || { send upload-exit run upload --wasm "$EXIT_WASM"; echo "$EXIT_SHA" >"$OUT/exit-code"; }
+    [ -f "$OUT/exit-factory-code" ] || { send upload-exit-factory run upload --wasm "$FACTORY_WASM"; echo "$FACTORY_SHA" >"$OUT/exit-factory-code"; }
+    send deploy-exit-factory run deploy --wasm-hash "$FACTORY_SHA" -- \
+      --messenger "$MESSENGER" --usdc "$EXIT_USDC" --exit_code "$EXIT_SHA"
+    id=$(tail -1 "$OUT/deploy-exit-factory.out")
+    [[ "$id" =~ ^C[A-Z2-7]{55}$ ]] || die "deploy-exit-factory gave no contract id"
+    echo "$id" >"$OUT/exit-factory.id"
+  fi
+  say "exit factory: $(cat "$OUT/exit-factory.id")"
+fi
+
+python3 - "$OUT" "$NET" "$PASS" "$VAULT_SHA" "$VERIFIER_SHA" "$OWNER" "$FEE_BPS" "$FEE_TO" "$LIMITS" "$(git rev-parse HEAD)" "$MESSENGER" "$EXIT_USDC" "$EXIT_SHA" "$FACTORY_SHA" <<'EOF'
 import json, sys, os
-out, net, passphrase, vault_sha, verifier_sha, owner, bps, fee_to, limits, commit = sys.argv[1:]
+out, net, passphrase, vault_sha, verifier_sha, owner, bps, fee_to, limits, commit, messenger, exit_usdc, exit_sha, factory_sha = sys.argv[1:]
 rd = lambda n: open(os.path.join(out, n)).read().strip()
 tx = lambda n: rd(n + ".hash") if os.path.exists(os.path.join(out, n + ".hash")) else None
 d = {
@@ -243,9 +307,14 @@ d = {
     "owner": owner, "fee": {"bps": int(bps), "recipient": fee_to}, "limits": json.loads(limits),
     "tx": tx("deploy-vault"), "deployed_from": commit,
 }
+if messenger:
+    d["exit"] = {"factory": rd("exit-factory.id"), "factory_code_hash": factory_sha, "exit_code_hash": exit_sha,
+                 "messenger": messenger, "usdc": exit_usdc}
 json.dump(d, open(os.path.join(out, "deployment.json"), "w"), indent=2)
 print(json.dumps(d, indent=2))
 EOF
+# Mainnet gives a new entry 120 days; testnet gives the factory 7, so extend what is low first.
+[ "$NET" = mainnet ] || ( cd tools/client && node src/keeper.ts "$OUT/deployment.json" --renew >/dev/null )
 say "Checking the deployment read-only"
 ( cd tools/client && node src/check-deployment.ts "$OUT/deployment.json" ${GLOAM_MAINNET_RPC:+--rpc "$GLOAM_MAINNET_RPC"} )
 say "Deployed: $OUT/deployment.json"

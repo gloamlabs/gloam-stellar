@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Build the vault and the verifier from this commit and record what a deploy must match.
+"""Build the vault, the verifier, the exit and its factory from this commit and record what a
+deploy must match.
 
     python3 tools/mainnet_build.py            the mainnet build: writes deploy/mainnet/build.json
     python3 tools/mainnet_build.py --testnet  the same source with the `testnet` feature, against
@@ -70,6 +71,13 @@ if TESTNET:
     sys.exit(0)
 
 assert "transfer2" not in exported, "the mainnet vault must not export the direct two-input send"
+exits = {}
+for name, package, needed in [("exit", "gloam-exit", {"burn", "terms"}), ("exit_factory", "gloam-exit-factory", {"address", "send", "config"})]:
+    build(package)
+    path = WASM / (package.replace("-", "_") + ".wasm")
+    names = functions(path)
+    assert names == needed | {"__constructor"}, f"{package} exports {sorted(names)}"
+    exits[name] = {"file": str(path.relative_to(ROOT)), "sha256": sha256(path), "bytes": path.stat().st_size, "functions": sorted(names)}
 dirty = out("git", "status", "--porcelain", "--untracked-files=no") != ""
 record = {
     "purpose": "Mainnet build. A deploy uploads exactly these files; check both hashes first.",
@@ -81,6 +89,7 @@ record = {
               "bytes": vault.stat().st_size, "functions": sorted(exported)},
     "verifier": {"file": "target/wasm32v1-none/release/gloam_pq_verifier.wasm", "sha256": verifier_hash,
                  "bytes": verifier.stat().st_size, "circuits": [1, 3, 5, 6, 7]},
+    **exits,
 }
 dest = ROOT / "deploy/mainnet/build.json"
 dest.parent.mkdir(parents=True, exist_ok=True)

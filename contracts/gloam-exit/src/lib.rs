@@ -49,13 +49,14 @@ enum Key {
 pub enum Error {
     /// Less than one CCTP unit (0.000001 USDC) is here.
     NothingToSend = 1,
-    /// Circle could take all of it: what is here is not more than `max_fee`.
+    /// Circle could take all of it: what one burn would send is not more than `max_fee`.
     NotAboveFee = 2,
 }
 
-/// The two calls this contract makes to Circle's TokenMessengerMinter.
+/// The calls this contract makes to Circle's TokenMessengerMinter.
 #[contractclient(name = "MessengerClient")]
 pub trait Messenger {
+    fn get_max_burn_amount_per_message(env: Env, local_token: Address) -> i128;
     #[allow(clippy::too_many_arguments)]
     fn deposit_for_burn(
         env: Env,
@@ -96,15 +97,26 @@ impl GloamExit {
         env.storage().instance().get(&Key::Terms).unwrap()
     }
 
-    /// Burn all the USDC here, in whole CCTP units, to the one destination in the terms. Anyone
-    /// may call it, as often as money arrives. Returns the amount burned (7 decimals); a seventh
+    /// Burn the USDC here, in whole CCTP units, to the one destination in the terms. Anyone may
+    /// call it, as often as money arrives. Returns the amount burned (7 decimals); a seventh
     /// decimal stays until more arrives.
+    ///
+    /// Circle refuses a burn over its limit for one message, and can lower that limit at any time.
+    /// More than that is here: burn as much as it takes, and call again for the rest. Circle may
+    /// charge `max_fee` for each burn.
     pub fn burn(env: Env) -> i128 {
         let t = Self::terms(env.clone());
         let here = env.current_contract_address();
         let usdc = token::TokenClient::new(&env, &t.usdc);
-        let balance = usdc.balance(&here);
-        let amount = balance - balance % UNIT;
+        let messenger = MessengerClient::new(&env, &t.messenger);
+        let mut amount = usdc.balance(&here);
+        // No answer, or no limit set: ask for all of it and let Circle decide.
+        if let Ok(Ok(limit)) = messenger.try_get_max_burn_amount_per_message(&t.usdc) {
+            if limit > 0 {
+                amount = amount.min(limit);
+            }
+        }
+        amount -= amount % UNIT;
         if amount <= 0 {
             panic_with_error!(&env, Error::NothingToSend);
         }
@@ -113,7 +125,6 @@ impl GloamExit {
         }
         // Exactly this burn, and gone after this ledger whatever Circle does with it.
         usdc.approve(&here, &t.messenger, &amount, &env.ledger().sequence());
-        let messenger = MessengerClient::new(&env, &t.messenger);
         // No destination caller: anyone may finish the mint over there.
         let anyone = BytesN::from_array(&env, &[0; 32]);
         if t.hook.is_empty() {

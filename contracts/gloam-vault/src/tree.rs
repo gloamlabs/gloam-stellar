@@ -12,8 +12,9 @@
 //!
 //! The tree's entry also holds the last `RECENT_ROOTS` roots, the roots a proof may be made
 //! against. They live in this one entry rather than one entry per root so that every insert
-//! writes the same ledger keys whatever the tree looks like when it lands: a transaction
-//! simulated before someone else's deposit or payment still applies after it.
+//! writes the same ledger keys whatever the tree looks like when it lands. How much hashing it
+//! does depends on the index it gets, so a transaction simulated before someone else's deposit or
+//! payment applies after it only if it declares some instructions to spare.
 
 use crate::poseidon::{u256, Poseidon};
 use crate::poseidon_consts::ZEROS;
@@ -23,8 +24,9 @@ pub const DEPTH: u32 = 20;
 pub const CAPACITY: u32 = 1 << DEPTH;
 /// How many roots stay valid: the current one and the 255 before it. Each deposit or private
 /// send makes one root, so a proof stays usable until 255 others have landed after the root it
-/// was made against (minutes even if every ledger were full of vault calls; tools/fees.py has
-/// the cost of the entry's size).
+/// was made against: hours of ordinary use, about a minute if someone prepared 256 two-note sends
+/// first and settled them all at once, for 60 XLM or more. A proof made too late is made again and
+/// nothing is lost (tools/fees.py has the cost of the entry's size).
 pub const RECENT_ROOTS: u32 = 256;
 /// The most leaves one insert takes: a payroll's payments and its change.
 pub const MAX_LEAVES: usize = 26;

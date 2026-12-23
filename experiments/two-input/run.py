@@ -35,6 +35,14 @@ CIRCUIT_ID = 6
 N_PUB = 6
 
 
+# The compiler and library the deployed circuits were made with: another version can give
+# another constraint system, and so another verifier.
+CIRCOM = subprocess.check_output(["circom", "--version"], text=True).strip()
+assert CIRCOM == "circom compiler 2.1.9", f"needs circom 2.1.9, this is {CIRCOM!r}"
+CIRCOMLIB = json.loads((LIBS / "circomlib/package.json").read_text())["version"]
+assert CIRCOMLIB == "2.0.5", f"needs circomlib 2.0.5, this is {CIRCOMLIB}"
+
+
 def run(*args, cwd=HERE):
     print("+", *map(str, args), flush=True)
     subprocess.run(list(map(str, args)), cwd=cwd, check=True)

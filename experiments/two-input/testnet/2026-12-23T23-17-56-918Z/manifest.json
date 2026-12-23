@@ -1,0 +1,38 @@
+{
+  "network": "testnet",
+  "status": "complete",
+  "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+  "symbol": "XLM",
+  "mode": "prepared",
+  "payer": "GDP32CHKRPRWO63HGOXSKS6GUTWWTAOUBZOQQ7ENL5FU32HSDGEUDULC",
+  "recipient": "GAMZGPCIFFQWFBMURCA2TFP5A7PLM43D4B3N5RZDE5NYRR4XPIJC7CTJ",
+  "treasury": "GCOGWWEQAAOU6VHBCZNCVKWK7264UXL4XRK5EXID76PMOQDY24VMXU3N",
+  "keys": "Generated for this run, held in memory only. Do not deposit into this prototype.",
+  "vault": "CCBRFENMVU33I57XPEMSLTHA525GDQQ75RVGRXGPXYWS6DKYRVRCMX5Y",
+  "verifier": "CBRE6OFMNCJEMHM5HCUET4ZWVRYWOYA66ZQNFFHIAJQBN2ZSKOK5WFUJ",
+  "payroll_verifier": "CBH7DCY4MNM4PWAL4EIWC55GUMCY2D37AUJPGBPSKTROMFAMVYWZ6CCD",
+  "transfer_memo_verifier": "CDEAIVFGZUTUFBSQHAUYRYBB75CM43H534ETQOJIZKAQ275CANCM5EYW",
+  "shield_verifier": "CCJYTE47N3RXLEODZLG5PKJROX6QJGXNHSCPW43BPUK45ORM6AGKQ4WB",
+  "unshield_verifier": "CAPG47R3HQMQABHWYQDAL2MDMRM4EEYHMX6I27EBPOW74GOOII2PVC4B",
+  "verifier_code_hash": "c12f11088f5403b57df8c6f707c87608dfdd16fde8c5739f9943172f43b5f62a",
+  "vault_code_hash": "d1b81172980e5400e3826e7b2edda689f4363e5f42eb6e76d905656c32e6ae96",
+  "proof_bytes": 239776,
+  "change_recovery": "decrypted, matched, cashed out and excluded on rescan",
+  "prepared_checks": [
+    "proof with another memo refused",
+    "prepare spends neither input",
+    "prepare appends no output",
+    "altered memo refused",
+    "consumed receipt replay refused"
+  ],
+  "checks": [
+    "two real deposits",
+    "both inputs spent atomically",
+    "event tree equals contract root",
+    "recipient decrypted memo",
+    "replay refused",
+    "both outputs cashed out",
+    "0.5% fees collected",
+    "vault empty"
+  ]
+}

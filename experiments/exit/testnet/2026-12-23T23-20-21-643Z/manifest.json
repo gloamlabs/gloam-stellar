@@ -1,0 +1,59 @@
+{
+  "network": "testnet",
+  "status": "complete",
+  "vault": "CDFAOUIUALKTSGAS67YK67QQIEIMRRGRMC7RMBMW3QQPLJD4656CNJ5X",
+  "factory": "CAXB6VPGYVVMGOZOWU6RLLCAGVJUZFQDEOF2K6H6EMTVCEQD5U2CFCTQ",
+  "keys": "Made for this run, held in memory only.",
+  "arc_recipient": "0x5266e2A03C3d1995B0d7Ce94e5232a701FA50b1d",
+  "forward_fee_quote": {
+    "finalityThreshold": 2000,
+    "minimumFee": 0,
+    "forwardFee": {
+      "low": 24280,
+      "med": 26430,
+      "high": 31805
+    }
+  },
+  "exit": "CD2OZ5LDTGQD2TXPFOA5ZYN72Q7Z7YHXRYT7NWYX74V6XSL7WBCWVAGB",
+  "unshield_proof_seconds": 0,
+  "out": {
+    "burn_tx": "f8a9cd4ca4de5ff08d2b57ab11960a5b47aa08620fd9c148ff97afc36d22c022",
+    "amount": "3000000",
+    "max_fee": "31805",
+    "arrived": "2968195",
+    "circle_took": "31805",
+    "seconds_to_attestation": 15,
+    "seconds_to_arrival": 17,
+    "forward_state": "COMPLETE",
+    "mint_tx": "0xd1602e4d03117aedc379a4194666db32b5da488b7bd4dddfeed7e7c28665820c",
+    "iris_fields": [
+      "attestation",
+      "message",
+      "eventNonce",
+      "cctpVersion",
+      "status",
+      "decodedMessage",
+      "delayReason",
+      "forwardState",
+      "forwardTxHash",
+      "destinationMintTxHash"
+    ]
+  },
+  "late": {
+    "burn_tx": "30ab07fb446cf905db4876bc4e2db943f5b4d16ac0dd30fcb1f389753af1cac2",
+    "amount": "1500000",
+    "left_at_exit": 7,
+    "arrived": "1468195"
+  },
+  "in": {
+    "burn_tx": "0xb62dfa3db75286f0c6a199ae9ebf86d19e42e3f03f88002cd2ec5aa2f40b408f",
+    "amount": "2000001",
+    "fee": "0",
+    "arrived_7_decimals": "20000010",
+    "recipient": "GA34TZZVWXCCBRTCDVRERNNI3PTQFN3DACM2RBNXHC32HOTLHVQCRCU2",
+    "seconds_to_attestation": 9,
+    "seconds_to_arrival": 21,
+    "without_trustline": "HostError: Error(Contract, #13)",
+    "used_twice": "HostError: Error(Contract, #6908)"
+  }
+}
