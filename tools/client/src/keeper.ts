@@ -122,6 +122,10 @@ for (const v of verifiers) {
 const assets = (d.limits as { asset: string }[]).map((l) => l.asset);
 byId(core, [instanceKey(d.contract), codeKey(d.code_hash), dataKey(d.contract, xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Tree")]))]);
 byId(core, vaultEntries(d.contract, assets, []));
+// Cash outs to other chains (contracts/gloam-exit-factory), where the deployment has them: the
+// factory and both codes. An exit is used once and is left to lapse.
+const exits = d.exit as { factory: string; factory_code_hash: string; exit_code_hash: string } | undefined;
+if (exits) byId(core, [instanceKey(exits.factory), codeKey(exits.factory_code_hash), codeKey(exits.exit_code_hash)]);
 
 // The journal, newest first. The read follows each record's link to the one before, so
 // payments landing meanwhile only add newer records, which this run does not need.
@@ -148,7 +152,7 @@ try {
 }
 
 // What each entry is, and how long it has left.
-const codes = new Set([d.code_hash, d.verifier_code_hash]);
+const codes = new Set([d.code_hash, d.verifier_code_hash, ...(exits ? [exits.factory_code_hash, exits.exit_code_hash] : [])]);
 type Row = { key: xdr.LedgerKey; what: string; left: number | null };
 async function classify(keys: Map<string, xdr.LedgerKey>): Promise<Row[]> {
   const rows: Row[] = [];
@@ -167,7 +171,7 @@ async function classify(keys: Map<string, xdr.LedgerKey>): Promise<Row[]> {
         const c = Address.fromScAddress(key.value.contract).toString();
         const k = key.value.key;
         const kind = k.type === "scvLedgerKeyContractInstance" ? "Instance" : String(scValToNative(k)[0]);
-        const allowed = c === d.contract ? ["Instance", "Tree", "Record", "Asset", "Seen", "Spent"] : verifiers.has(c) ? ["Instance", "Blob"] : [];
+        const allowed = c === d.contract ? ["Instance", "Tree", "Record", "Asset", "Seen", "Spent"] : verifiers.has(c) ? ["Instance", "Blob"] : c === exits?.factory ? ["Instance"] : [];
         if (!allowed.includes(kind) || key.value.durability !== xdr.ContractDataDurability.persistent) throw Error(`Unexpected entry ${kind} of ${c}`);
         what = `${kind} ${c.slice(0, 6)}`;
       } else throw Error("Unexpected footprint entry");
@@ -181,7 +185,7 @@ const coreRows = await classify(core);
 const journalRows = await classify(journal);
 const all = [...coreRows, ...journalRows];
 const count_ = (p: string) => coreRows.filter((r) => r.what.startsWith(p)).length;
-if (count_("Instance") !== verifiers.size + 1 || count_("Blob") < verifiers.size || count_("Tree") !== 1 || count_("Code") !== 2)
+if (count_("Instance") !== verifiers.size + (exits ? 2 : 1) || count_("Blob") < verifiers.size || count_("Tree") !== 1 || count_("Code") !== (exits ? 4 : 2))
   fail("the core footprint is incomplete");
 // An archived entry cannot be extended, only restored (the next call that touches it pays).
 const archived = all.filter((r) => r.left === null || r.left <= 0);

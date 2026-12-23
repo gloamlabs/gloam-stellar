@@ -18,6 +18,8 @@ build:
 	stellar contract build --package gloam-pq-verifier
 	stellar contract build --package gloam-pq-bench
 	stellar contract build --package gloam-vault
+	stellar contract build --package gloam-exit
+	stellar contract build --package gloam-exit-factory
 
 test: build
 	cargo test --release -- --test-threads 1

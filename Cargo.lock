@@ -830,6 +830,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "gloam-exit"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
+]
+
+[[package]]
+name = "gloam-exit-factory"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
+]
+
+[[package]]
 name = "gloam-pq-bench"
 version = "0.1.0"
 dependencies = [

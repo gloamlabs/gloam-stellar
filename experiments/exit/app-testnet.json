@@ -1,0 +1,57 @@
+{
+  "network": "testnet",
+  "factory": "CCGRLPU6JECATQFINSIZZVKLXA672HYCGDQUWD2ET5H46EAZSYVLCZXN",
+  "ledger": 6405696,
+  "tx": "082e9657da7c2466a4514ee3954619a847d785e7463e6d30330eab6f772cd323",
+  "messenger": "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
+  "usdc": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+  "exit_code": "34f21d3254d1180e04e5970845c12786ed2b980325025565d780d4f14ff13689",
+  "factory_code": "0bfeef9ac619b8e92db14288117892bec1c8d827e9f26732409cbb81794e046e",
+  "transactions": [
+    {
+      "step": "upload-exit",
+      "hash": "5143fa522c81c5d811009733f19340ff0db98ff681e4752fbf965ca4aa7625f6",
+      "ledger": 6405694,
+      "tx_bytes": 4132,
+      "instructions": 4506886,
+      "disk_read_bytes": 0,
+      "write_bytes": 0,
+      "read_entries": 1,
+      "write_entries": 0,
+      "fee_charged": 11153,
+      "non_refundable_resource_fee": 10955,
+      "refundable_resource_fee": 98,
+      "rent_fee": 0
+    },
+    {
+      "step": "upload-factory",
+      "hash": "386b6cba9d054c698ac498c4b0a7360d1b54bc5c27f626c878c4b0dd94397b0d",
+      "ledger": 6405695,
+      "tx_bytes": 3500,
+      "instructions": 3953205,
+      "disk_read_bytes": 0,
+      "write_bytes": 0,
+      "read_entries": 1,
+      "write_entries": 0,
+      "fee_charged": 9608,
+      "non_refundable_resource_fee": 9410,
+      "refundable_resource_fee": 98,
+      "rent_fee": 0
+    },
+    {
+      "step": "deploy-factory",
+      "hash": "082e9657da7c2466a4514ee3954619a847d785e7463e6d30330eab6f772cd323",
+      "ledger": 6405696,
+      "tx_bytes": 776,
+      "instructions": 836486,
+      "disk_read_bytes": 0,
+      "write_bytes": 320,
+      "read_entries": 1,
+      "write_entries": 1,
+      "fee_charged": 74181,
+      "non_refundable_resource_fee": 3925,
+      "refundable_resource_fee": 70156,
+      "rent_fee": 70058
+    }
+  ]
+}
