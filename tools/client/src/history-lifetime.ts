@@ -21,7 +21,7 @@ if (app.network !== "testnet" || (await server.getNetwork()).passphrase !== Netw
 
 const keys = new Map<string, xdr.LedgerKey>();
 const records: unknown[] = [];
-const verifiers = new Set<string>([...Object.values(app.verifiers as Record<string, string>), app.combine]);
+const verifiers = new Set<string>([...Object.values(app.verifiers as Record<string, string>), app.combine, ...(app.payroll ? [app.payroll] : [])]);
 // The earlier vaults reuse the phase-one shield and cash-out verifiers (code a5b5a7e2); the
 // current one has all four verifiers from one build.
 const codes = new Set([app.code_hash,

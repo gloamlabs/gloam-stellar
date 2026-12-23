@@ -23,7 +23,7 @@ export const u32 = (n: number) => xdr.ScVal.scvU32(n);
 export const i128 = (n: bigint) => nativeToScVal(n, { type: "i128" });
 export const bytes = (b: Uint8Array) => xdr.ScVal.scvBytes(Buffer.from(b));
 export const word = (x: bigint) => bytes(toWord(x));
-const vec = (xs: xdr.ScVal[]) => xdr.ScVal.scvVec(xs);
+export const vec = (xs: xdr.ScVal[]) => xdr.ScVal.scvVec(xs);
 /** A #[contracttype] struct: a map keyed by field name, in sorted order. */
 function struct(fields: Record<string, xdr.ScVal>): xdr.ScVal {
   return xdr.ScVal.scvMap(

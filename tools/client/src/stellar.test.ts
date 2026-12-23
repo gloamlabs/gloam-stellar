@@ -1,8 +1,8 @@
 // node --test src/*.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { xdr } from "@stellar/stellar-sdk";
-import { diagnosticText, isStaleSimulation, resultCodes } from "./stellar.ts";
+import { SorobanDataBuilder, rpc, xdr } from "@stellar/stellar-sdk";
+import { capInstructions, diagnosticText, isStaleSimulation, resultCodes } from "./stellar.ts";
 
 function failed(code: "invokeHostFunctionTrapped" | "invokeHostFunctionResourceLimitExceeded" | "invokeHostFunctionEntryArchived") {
   const op = xdr.OperationResult.opInner(xdr.OperationResultTr.invokeHostFunction(xdr.InvokeHostFunctionResult[code]()));
@@ -48,4 +48,14 @@ test("a call that lost a race with another insert is resent; a contract's refusa
   assert.ok(!isStaleSimulation(resultCodes(failed("invokeHostFunctionTrapped")), refused));
   assert.ok(!isStaleSimulation(resultCodes(failed("invokeHostFunctionResourceLimitExceeded")), refused));
   assert.ok(!isStaleSimulation(["txBadSeq"], text));
+});
+
+test("a declared cost over the network's limit is brought down to it, and nothing else changes", () => {
+  const sim = (cpu: number) => ({ transactionData: new SorobanDataBuilder().setResources(cpu, 11, 22) }) as unknown as rpc.Api.SimulateTransactionSuccessResponse;
+  for (const [cpu, declared] of [[395_000_000, 395_000_000], [400_000_000, 400_000_000], [404_123_456, 400_000_000]] as const) {
+    const s = sim(cpu);
+    capInstructions(s);
+    const { instructions, diskReadBytes, writeBytes } = s.transactionData.build().resources;
+    assert.deepEqual([instructions, diskReadBytes, writeBytes], [declared, 11, 22]);
+  }
 });

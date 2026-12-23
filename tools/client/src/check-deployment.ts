@@ -42,9 +42,9 @@ async function call(contract: string, fn: string, callArgs: xdr.ScVal[] = []): P
   return scValToNative(sim.result.retval);
 }
 
-/** SHA-256 of the code a contract runs (fetched from the network), its instance storage, and
- *  how many ledgers its instance has left. */
-async function instance(contract: string): Promise<{ wasm: string | null; left: number | null; stored: Map<string, unknown> }> {
+/** SHA-256 of the code a contract runs (fetched from the network), and how many ledgers its
+ *  instance has left. */
+async function instance(contract: string): Promise<{ wasm: string | null; left: number | null }> {
   const key = xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({
     contract: Address.fromString(contract).toScAddress(),
     key: xdr.ScVal.scvLedgerKeyContractInstance(),
@@ -52,19 +52,11 @@ async function instance(contract: string): Promise<{ wasm: string | null; left: 
   }));
   const { entries, latestLedger } = await server.getLedgerEntries(key);
   const e = entries[0];
-  const stored = new Map<string, unknown>();
-  if (!e) return { wasm: null, left: null, stored };
-  if (e.val.type === "contractData" && e.val.value.val.type === "scvContractInstance") {
-    for (const entry of e.val.value.val.value.storage ?? []) {
-      const k = scValToNative(entry.key);
-      stored.set(Array.isArray(k) ? k.join(":") : String(k), scValToNative(entry.val));
-    }
-  }
+  if (!e) return { wasm: null, left: null };
   const code = await server.getContractWasmByContractId(contract).catch(() => null);
   return {
     wasm: code ? createHash("sha256").update(code).digest("hex") : null,
     left: e.liveUntilLedgerSeq === undefined ? null : e.liveUntilLedgerSeq - latestLedger,
-    stored,
   };
 }
 

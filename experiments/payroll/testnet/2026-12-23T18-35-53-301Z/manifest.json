@@ -1,0 +1,33 @@
+{
+  "network": "testnet",
+  "status": "complete",
+  "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+  "people": 25,
+  "keys": "Generated for this run, held in memory only. Do not deposit into this vault.",
+  "vault": "CATWFHKZQMVQJCJVG2TQAPXLQAKPJF3PM6CHE464NVXUQT2OX47ORKGZ",
+  "verifiers": {
+    "shield": "CBZ67WABQRT4Q3IWB5IZSZEMGR6B6YSSJQUU6KBH57TJCNZ3643NEJY2",
+    "transfer": "CBPAHRMLLEBKSPJKCUEW5YFXDOQLG7JS2W44A5XJMMOWCGQ673CUD57H",
+    "unshield": "CDNK6VMXBMSHQBRGDTZYNNCMZCZ4ISL2SQCYKTWQD2VAOKS6W6KMRK3A"
+  },
+  "combine": "CB372RLVT2TAOIYYGWWIRZLRQG357FBXOTDTDLSC7NSVNQO42Q7JHD2R",
+  "payroll": "CCZOURUDARZZGI4ZYQZ34TDJMP6Y3LJ4VJ5QCIXNQUOWAT7FPLVWTJUN",
+  "vault_code_hash": "efa140babe33271bd4340588d0ce50a543d6bf28b8af87ceac354396145a2f04",
+  "verifier_code_hash": "c12f11088f5403b57df8c6f707c87608dfdd16fde8c5739f9943172f43b5f62a",
+  "proof_bytes": 234176,
+  "memo_bytes": 28680,
+  "prove_seconds": 0.7,
+  "payroll_seconds": 25.2,
+  "read_ms_per_person": 12,
+  "transactions": 4,
+  "payroll_fee_xlm": 11.2009095,
+  "prepare_instructions": 394998871,
+  "checks": [
+    "another message refused",
+    "checking the proof pays nobody",
+    "everyone paid in one transaction",
+    "a payroll settles once",
+    "each person opens exactly their own line from the vault's journal",
+    "the last person cashed out"
+  ]
+}

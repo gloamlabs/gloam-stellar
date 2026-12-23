@@ -10,7 +10,6 @@
 //!   that the proof binds (circuit 5, `circuits/transfer_memo.circom`).
 //! - `stage`, then `unshield`: cash out a note to any address, less the cash-out fee, which
 //!   stays in the vault until anyone calls `collect_fees` to send it to the fee recipient.
-//!
 //! - `stage`, `prepare_many`, then `settle_many`: a payroll. One note in, up to 25 payments and
 //!   the change out, with one proof (circuit 7, `experiments/payroll/payroll.circom`). The
 //!   payments' sealed messages go in together and the proof binds them.
@@ -443,8 +442,8 @@ fn take_proof(env: &Env, sender: &Address, proof_hash: &BytesN<32>, parts: u32, 
     proof
 }
 
-/// Insert up to `tree::MAX_LEAVES` notes, record the new root among the recent roots, and return (first
-/// index, root). Writes only the tree's entry, whatever the tree holds.
+/// Insert up to `tree::MAX_LEAVES` notes, record the new root among the recent roots, and return
+/// (first index, root). Writes only the tree's entry, whatever the tree holds.
 fn insert(env: &Env, leaves: &[&BytesN<32>]) -> (u32, BytesN<32>) {
     let h = Poseidon::new(env);
     let mut t = load_tree(env);
