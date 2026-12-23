@@ -10,6 +10,9 @@
 //!
 //! That also means there is no way back. If Circle stops burns (a pause, a denied address, a
 //! minimum fee above `max_fee`), the money waits here until a burn is possible again.
+//!
+//! It never extends its own TTL: a burn must not come with a rent bill. If the entry is archived,
+//! the next call restores it, and the USDC balance with it.
 #![no_std]
 
 use soroban_sdk::{contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error, token, Address, Bytes, BytesN, Env};
@@ -18,10 +21,6 @@ use soroban_sdk::{contract, contractclient, contracterror, contractimpl, contrac
 pub const UNIT: i128 = 10;
 /// Circle's "standard" finality. Its faster one is not offered from Stellar.
 pub const FINALITY: u32 = 2000;
-
-const DAY: u32 = 17_280;
-const KEEP_THRESHOLD: u32 = 30 * DAY;
-const KEEP_TTL: u32 = 120 * DAY;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -122,7 +121,6 @@ impl GloamExit {
         } else {
             messenger.deposit_for_burn_with_hook(&here, &amount, &t.domain, &t.recipient, &t.usdc, &anyone, &t.max_fee, &FINALITY, &t.hook);
         }
-        env.storage().instance().extend_ttl(KEEP_THRESHOLD, KEEP_TTL);
         amount
     }
 }

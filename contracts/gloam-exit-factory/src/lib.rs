@@ -12,13 +12,12 @@
 //!
 //! There is no owner and no upgrade: Circle's contract, USDC and the exit's code are fixed by the
 //! constructor.
+//!
+//! `send` does not extend any TTL, so its cost never jumps. The keeper (tools/client/src/keeper.ts)
+//! renews the factory and the two codes; anyone may do the same.
 #![no_std]
 
 use soroban_sdk::{contract, contractclient, contractevent, contractimpl, contracttype, xdr::ToXdr, Address, Bytes, BytesN, ContractExecutable, Env};
-
-const DAY: u32 = 17_280;
-const KEEP_THRESHOLD: u32 = 30 * DAY;
-const KEEP_TTL: u32 = 120 * DAY;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -100,7 +99,6 @@ impl GloamExitFactory {
             deployer.deploy_contract(ContractExecutable::Wasm(c.exit_code), (terms,));
         }
         let amount = ExitClient::new(&env, &exit).burn();
-        env.storage().instance().extend_ttl(KEEP_THRESHOLD, KEEP_TTL);
         Sent { exit, domain, recipient, amount, max_fee }.publish(&env);
         amount
     }

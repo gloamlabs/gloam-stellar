@@ -65,6 +65,18 @@ test("rejects incomplete, corrupt and repeated events", async () => {
   await assert.rejects(replay(Array(400).fill(event("fees_collected", 1n, {}))), /cursor/);
 });
 
+test("reads on past a page that ends before the newest ledger", async () => {
+  const at = (ledger: bigint) => `${ledger << 32n}-4294967295`;
+  const pages = [{ ledger: 4n, events: [] }, { ledger: 7n, events: [event("unshielded", 8n, {})] }, { ledger: 10n, events: [event("unshielded", 9n, {})] }];
+  let page = 0;
+  const getEvents = async () => {
+    const { ledger, events } = pages[page++]!;
+    return { events, cursor: at(ledger), latestLedger: 10, oldestLedger: 1, latestLedgerCloseTime: "", oldestLedgerCloseTime: "" };
+  };
+  assert.deepEqual([...(await readHistory({ getEvents }, vault, TESTNET.passphrase, 1)).spent], [8n, 9n]);
+  assert.equal(page, 3);
+});
+
 function wallet() {
   const tree = new NoteTree();
   const notes = [3n, 4n].map(amount => {

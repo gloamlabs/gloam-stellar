@@ -73,7 +73,10 @@ export async function readHistory(
       if (tree.root() !== root) throw new Error("Vault event root mismatch at leaf " + index);
       events.push({ kind, index, leaves, nullifiers, root, ledger: e.ledger });
     }
-    if (page.events.length < 200) break;
+    // A node looks through a limited run of ledgers per call, so a short page is not the end of the
+    // history: only a cursor at the newest ledger is. (Its ledger is the first 32 bits.)
+    const at = /^(\d+)-/.exec(page.cursor ?? "");
+    if (page.events.length < 200 && !(at && BigInt(at[1]!) >> 32n < BigInt(page.latestLedger))) break;
     if (!page.cursor || cursors.has(page.cursor)) throw new Error("Vault event cursor did not advance.");
     cursor = page.cursor;
     cursors.add(cursor);
