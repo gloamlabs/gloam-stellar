@@ -14,7 +14,10 @@
   },
   "dependencies": {
     "@gloamtrade/sdk": "0.16.0",
+    "@noble/ciphers": "2.4.0",
+    "@noble/curves": "2.4.0",
     "@noble/hashes": "2.5.0",
+    "@noble/post-quantum": "0.7.1",
     "@stellar/stellar-sdk": "17.5.0",
     "viem": "2.58.13"
   },

@@ -129,6 +129,19 @@ function diagnostics(events: xdr.DiagnosticEvent[] | undefined): string {
     .join("\n");
 }
 
+/** The most instructions a transaction may declare (tx_max_instructions, both networks). */
+export const MAX_INSTRUCTIONS = 400_000_000;
+/**
+ * The node declares about 4% more than the simulation used. A payroll's check uses 380M, so with
+ * that margin some would ask for more than the network allows and be refused, though they fit:
+ * declare the network's limit instead. The simulation itself already ran within that limit.
+ */
+export function capInstructions(sim: rpc.Api.SimulateTransactionSuccessResponse): void {
+  const { resources } = sim.transactionData.build();
+  if (resources.instructions > MAX_INSTRUCTIONS)
+    sim.transactionData.setResources(MAX_INSTRUCTIONS, resources.diskReadBytes, resources.writeBytes);
+}
+
 export class Chain {
   readonly net: NetworkConfig;
   readonly server: rpc.Server;
@@ -181,13 +194,14 @@ export class Chain {
     if (sim && rpc.Api.isSimulationRestore(sim)) {
       throw new Error(`${step}: archived entries need restoring first (restore preamble returned).`);
     }
+    if (sim && rpc.Api.isSimulationSuccess(sim)) capInstructions(sim);
     const tx = sim ? rpc.assembleTransaction(raw, sim).build() as Transaction : raw;
     tx.sign(signer);
     const tx_bytes = tx.toEnvelope().toXDR().length;
     const envelope = tx.toEnvelope();
     if (envelope.type !== "envelopeTypeTx") throw new Error("Expected a v1 transaction.");
     const resources = envelope.v1.tx.ext.type === "sorobanData" ? envelope.v1.tx.ext.sorobanData.resources : null;
-    if (tx_bytes > 132_096 || (resources?.instructions ?? 0) > 400_000_000) {
+    if (tx_bytes > 132_096 || (resources?.instructions ?? 0) > MAX_INSTRUCTIONS) {
       throw new Error(`${step}: exceeds the measured testnet transaction limits; nothing sent.`);
     }
     const expectedHash = Buffer.from(tx.hash()).toString("hex");

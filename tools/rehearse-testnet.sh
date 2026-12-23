@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mainnet rehearsal on testnet: the exact mainnet build, real proofs, both payment flows.
+# Mainnet rehearsal on testnet: the exact mainnet build, real proofs, every payment flow.
 #
 #   tools/rehearse-testnet.sh            (or: make rehearse-testnet)
 #
@@ -11,6 +11,8 @@
 # 4. Two-input run (src/experiment-two-input.ts, prepared path): deploy the vault build again,
 #    two deposits, prepare2 and settle2, both outputs cashed out. Needs the two-input prover
 #    build (experiments/two-input/run.py, or GLOAM_TWO_INPUT_BUILD).
+# 5. Payroll run (src/experiment-payroll.ts): one note pays 25 people in one proof, each opens
+#    their own line, one cashes out. Needs experiments/payroll/run.py's build.
 #
 # Each client run checks that it deployed the vault in build.json. Everything goes to
 # testnet/rehearsal/<time>/ and the client runs' own folders. Testnet only; no key is printed
@@ -41,4 +43,6 @@ GLOAM_EXPECT_VAULT_SHA=$VAULT_SHA node src/cli.ts testnet "${GLOAM_REHEARSAL_ASS
   | tee "../../$OUT/one-input.log"
 GLOAM_EXPECT_VAULT_SHA=$VAULT_SHA node src/experiment-two-input.ts testnet xlm --verifiers "$VERIFIERS" \
   | tee "../../$OUT/two-input.log"
+GLOAM_EXPECT_VAULT_SHA=$VAULT_SHA node src/experiment-payroll.ts testnet "$VERIFIERS" \
+  | tee "../../$OUT/payroll.log"
 echo "Rehearsal complete: $OUT (vault $VAULT_SHA, verifier $VERIFIER_SHA)"

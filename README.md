@@ -27,7 +27,7 @@ It stops before sending anything unless:
 - every verifier runs the recorded verifier code before the vault is given it;
 - `GLOAM_MAINNET_CONFIRM` is `deploy <vault sha, first 8> <verifier sha, first 8>`.
 
-It then uploads the verifier code, deploys and fills the four verifiers (circuits 1, 5, 3, 6),
+It then uploads the verifier code, deploys and fills the five verifiers (circuits 1, 5, 3, 6, 7),
 uploads the vault code, deploys the vault and writes `deployment.json` in its output folder.
 Each finished step is recorded there, so a run that stops can be continued with the same
 `GLOAM_DEPLOY_OUT`.
@@ -35,20 +35,22 @@ Each finished step is recorded there, so a run that stops can be continued with 
 ```sh
 make mainnet
 GLOAM_MAINNET_RPC=<rpc> GLOAM_DEPLOY_SOURCE=<identity> \
-GLOAM_MAINNET_CONFIRM="deploy a063ff2b e4f30cfc" tools/deploy.sh mainnet
+GLOAM_MAINNET_CONFIRM="deploy efa140ba c12f1108" tools/deploy.sh mainnet
 ```
 
 `tools/deploy.sh testnet` runs the same script on testnet with a throwaway Friendbot account.
 On 21 December it deployed the mainnet build with a two-of-two owner
 (testnet/deploy-kit/2026-12-21T19-06-33Z, vault `CC67A7AU…`); with a single-key owner it stopped before
 sending anything.
+On 23 December it deployed the build with payrolls, five verifiers and the vault, and every check
+below passed (testnet/deploy-kit/2026-12-23-payroll, vault `CAR6AIPT…`).
 
 After a deploy:
 
 - `node src/check-deployment.ts <deployment.json>` (in tools/client) checks, read-only, that
   every contract runs the recorded code, each verifier is its circuit and fully loaded, the
-  vault's owner, fee, verifiers (the two-input one read from the vault's own storage, since no
-  function returns it) and limits are the deployed ones, and nothing is close to archival.
+  vault's owner, fee, verifiers (`verifiers` and `prepared_verifiers`) and limits are the
+  deployed ones, and nothing is close to archival.
 - `node src/keeper.ts <deployment.json> [--renew]` lists every entry the vault and its
   verifiers depend on (code, instances, blobs, tree, assets, journal records, spent and seen
   flags) and extends any under 45 days to 120 (`--min-days` changes the mark). The vault renews
@@ -57,9 +59,9 @@ After a deploy:
   reading the journal, and nothing that goes wrong with one part (a payment landing during the
   read, an archived entry, a batch over the cap) stops the rest; the run then exits 1. It pays
   from `STELLAR_KEEPER_SECRET`, an account with no role in the vault, skips a batch above
-  150 XLM and stops a run at 500 XLM. At today's mainnet rent a full renewal is about 180 XLM every
-  three months: the verifier code about 80, the vault code about 50, the four circuit blobs
-  (377 KB) about 47. On testnet it renewed an entry of the deployment above to 120 days.
+  150 XLM and stops a run at 500 XLM. At today's mainnet rent a full renewal is about 200 XLM every
+  three months: the verifier code about 80, the vault code about 50, the five circuit blobs
+  (522 KB) about 65. On testnet it renewed an entry of the deployment above to 120 days.
 - [stellar-mainnet-keeper.yml](.github/workflows/stellar-mainnet-keeper.yml) runs both daily
   once `deploy/mainnet/deployment.json` is committed, with the repository variable
   `GLOAM_MAINNET_RPC` and the secret `STELLAR_KEEPER_SECRET`.
@@ -67,7 +69,7 @@ After a deploy:
 A second review on 21 December (of 6429a16: the mainnet build and this kit) found no way for
 anyone to take funds. It found four things, fixed here: the check could not see the vault's
 two-input verifier, so a vault built with another contract answering "circuit 6, ready" passed
-(now read from the vault's storage, and the script checks every verifier's code before the
+(now read from the vault, and the script checks every verifier's code before the
 vault is given it); the keeper's 30-day mark matched the vault's, so the first user after it
 could pay the vault's renewal (now 45 days); the keeper stopped the whole run on routine events
 (now it carries on and reports); and the owner check accepted signers that could never reach
@@ -79,6 +81,37 @@ change.
 
 Still to do before the mainnet deploy: an independent review of this build, the owner
 account's signers, the fee recipient, the USDC limits, and a keeper account.
+
+## Payroll, 23 December 2026
+
+One note pays up to 25 people with one proof (circuit 7,
+[`payroll.circom`](experiments/payroll/payroll.circom)). `stage` brings the proof, `prepare_many`
+checks it and pays nobody, and `settle_many` spends the note and adds every payment and the
+change in one transaction, so everyone is paid or nobody is. The payments' encrypted messages
+go in together, and the proof binds them the way a private send's proof binds its own.
+
+On testnet, with real proofs and fresh Friendbot accounts, one note paid 25 people in four
+transactions, 25 seconds from proving to settled. Each person opened exactly their own line
+from the vault's journal, and the last one cashed out
+([manifest](experiments/payroll/testnet/2026-12-23T18-35-53-301Z/manifest.json),
+[transactions](experiments/payroll/testnet/2026-12-23T18-35-53-301Z/summary.json)).
+
+- **Cost of the check.** `prepare_many` uses about 380M of the 400M instructions a transaction
+  may use. Over 60 proofs the verifier's own cost stayed between 354.5M and 358.8M, so the
+  room left does not depend on which proof it is, but it is only about 5%. A network vote that
+  makes execution dearer could stop payrolls (never deposits, single payments or cash outs,
+  which use less). The node declares about 4% more than it measured, so the client caps the
+  declared figure at the limit.
+- **Rent.** A payroll's journal entry holds every encrypted line, about 29 KB for 25 people.
+  At mainnet's rent on 23 December that is about 7.3 XLM for the 120 days a new entry must be
+  paid for, against about 12 XLM for 25 single payments. Testnet's rent rate is higher: the run
+  above paid 11.1 XLM.
+- **What is public.** That a payroll happened, how many payments it made and when. Not who
+  sent it, who was paid or any amount. A payer can add payments of nothing to itself so the
+  count shows less.
+
+[experiments/payroll](experiments/payroll/README.md) has how to build and measure it. Like the
+rest of this repository it has had no external review.
 
 ## Mainnet build, 19 December 2026
 
@@ -100,17 +133,19 @@ circuit, one instance per circuit.
 - `make mainnet` builds both, checks the vault's interface and writes the hashes, versions and
   commit to `deploy/mainnet/build.json`. A deploy uploads exactly those files.
 
-`make rehearse-testnet` (tools/rehearse-testnet.sh) runs the mainnet build on testnet: four
+`make rehearse-testnet` (tools/rehearse-testnet.sh) runs the mainnet build on testnet: five
 fresh verifiers from the mainnet verifier build, then the one-input flow (shield, private send,
 secure, take back, cash out, fees) and the two-input flow (two deposits, `prepare2`, `settle2`,
-both outputs cashed out), each on a fresh vault from the mainnet vault build. The first
+both outputs cashed out) and the payroll (25 people in one proof), each on a fresh vault from
+the mainnet vault build. The first
 rehearsal, on 20 December (testnet/rehearsal/2026-12-19T23-13-52Z), completed both flows with
 vault `a063ff2b…` and verifier `e4f30cfc…`. A replayed two-input proof is refused for its
 existing outputs and a replayed settlement for its consumed receipt.
 
-The app's testnet vault is now that build: `CA27TNJS…` ([app-testnet.json](experiments/two-input/app-testnet.json),
-ledger 6339826), on the rehearsal's verifiers, with the previous app vault's caps (10 per
-deposit, 100 in all, per asset) and no fee. The app opens a backup for an earlier vault
+The app's testnet vault from then until payroll was that build: `CA27TNJS…`
+([december-testnet.json](experiments/two-input/december-testnet.json), ledger 6339826). Since
+23 December it is the build with payroll: `CDFAOUIU…` ([app-testnet.json](experiments/two-input/app-testnet.json),
+ledger 6405575), with the same caps (10 per deposit, 100 in all, per asset) and no fee. The app opens a backup for an earlier vault
 withdrawal only.
 
 ### What an operation costs

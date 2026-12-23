@@ -28,8 +28,8 @@ export const DUE = 45 * DAY;
 export const EXTEND_TO = 120 * DAY;
 const STROOPS = 10_000_000n;
 // At mainnet rent on 21 Dec 2026 (tools/fees.py), taking everything from 30 days back to 120
-// costs about 180 XLM (from 45 days, about 150): the verifier code about 80 in one transaction,
-// the vault code about 50, the blobs about 47. Rent rises with the network's state size, hence
+// costs about 200 XLM (from 45 days, about 165): the verifier code about 80 in one transaction,
+// the vault code about 50, the blobs about 65. Rent rises with the network's state size, hence
 // the room above that.
 const xlm = (name: string, fallback: bigint) => {
   const v = process.env[name];

@@ -7,11 +7,12 @@ import { TESTNET } from "./stellar.ts";
 import { mode, plan, TARGET, vaultEntries } from "./renewal.ts";
 const run = mode(process.argv.slice(2));
 const renew = run !== "inspect";
-// STELLAR_VAULT: app (the current app vault), previous (the 17 December app vault, withdrawal
-// only in the app) or legacy (the first). STELLAR_LEGACY=1 still means legacy.
-const FILES = { app: "app-testnet.json", previous: "previous-testnet.json", legacy: "legacy-testnet.json" } as const;
+// STELLAR_VAULT: app (the current app vault), december (the one before payroll, 19 to 23
+// December), previous (the 17 December one) or legacy (the first). The app opens the last three
+// for withdrawal only. STELLAR_LEGACY=1 still means legacy.
+const FILES = { app: "app-testnet.json", december: "december-testnet.json", previous: "previous-testnet.json", legacy: "legacy-testnet.json" } as const;
 const which = process.env.STELLAR_VAULT ?? (process.env.STELLAR_LEGACY === "1" ? "legacy" : "app");
-if (!(which in FILES)) throw Error("STELLAR_VAULT must be app, previous or legacy");
+if (!(which in FILES)) throw Error("STELLAR_VAULT must be app, december, previous or legacy");
 const legacy = which === "legacy";
 const file = FILES[which as keyof typeof FILES];
 const app = JSON.parse(readFileSync(new URL("../../../experiments/two-input/" + file, import.meta.url), "utf8"));
@@ -21,11 +22,11 @@ if (app.network !== "testnet" || (await server.getNetwork()).passphrase !== Netw
 
 const keys = new Map<string, xdr.LedgerKey>();
 const records: unknown[] = [];
-const verifiers = new Set<string>([...Object.values(app.verifiers as Record<string, string>), app.combine]);
-// The earlier vaults reuse the phase-one shield and cash-out verifiers (code a5b5a7e2); the
-// current one has all four verifiers from one build.
+const verifiers = new Set<string>([...Object.values(app.verifiers as Record<string, string>), app.combine, ...(app.payroll ? [app.payroll] : [])]);
+// The first two vaults reuse the phase-one shield and cash-out verifiers (code a5b5a7e2);
+// the later ones have all their verifiers from one build.
 const codes = new Set([app.code_hash,
-  ...(which === "app" ? [] : ["a5b5a7e29cc0ee9c1c1731672aabb78d6ad55d4896dcf58c2fbf5d4c80a8ab35"]),
+  ...(which === "app" || which === "december" ? [] : ["a5b5a7e29cc0ee9c1c1731672aabb78d6ad55d4896dcf58c2fbf5d4c80a8ab35"]),
   legacy ? "7bd58fe23657837c00d115744480c6771438deef2cef4c495dbbefecaa60ed2b" : app.verifier_code_hash]);
 for (const contract of verifiers) {
   const tx = new TransactionBuilder(new Account(app.owner, "0"), { fee: "1000", networkPassphrase: Networks.TESTNET })
@@ -86,8 +87,8 @@ for (let i = 0; i < list.length; i += 50) {
     } else throw Error("Unexpected footprint");
   }
 }
-if (rows.filter(r => r.kind === "Blob").length !== 7 ||
-    rows.filter(r => r.kind === "Instance").length !== 5 ||
+if (rows.filter(r => r.kind === "Blob").length !== (app.payroll ? 10 : 7) ||
+    rows.filter(r => r.kind === "Instance").length !== verifiers.size + 1 ||
     rows.filter(r => r.kind === "Code").length !== codes.size ||
     rows.filter(r => r.kind === "Tree").length !== 1) throw Error("Incomplete app storage footprint");
 if (rows.filter(r => r.kind === "Record").length !== count) throw Error("Missing journal keys");
