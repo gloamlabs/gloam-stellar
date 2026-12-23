@@ -87,8 +87,8 @@ for (let i = 0; i < list.length; i += 50) {
     } else throw Error("Unexpected footprint");
   }
 }
-if (rows.filter(r => r.kind === "Blob").length !== 7 ||
-    rows.filter(r => r.kind === "Instance").length !== 5 ||
+if (rows.filter(r => r.kind === "Blob").length !== (app.payroll ? 10 : 7) ||
+    rows.filter(r => r.kind === "Instance").length !== verifiers.size + 1 ||
     rows.filter(r => r.kind === "Code").length !== codes.size ||
     rows.filter(r => r.kind === "Tree").length !== 1) throw Error("Incomplete app storage footprint");
 if (rows.filter(r => r.kind === "Record").length !== count) throw Error("Missing journal keys");
