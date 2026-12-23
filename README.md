@@ -42,6 +42,8 @@ GLOAM_MAINNET_CONFIRM="deploy efa140ba c12f1108" tools/deploy.sh mainnet
 On 21 December it deployed the mainnet build with a two-of-two owner
 (testnet/deploy-kit/2026-12-21T19-06-33Z, vault `CC67A7AU…`); with a single-key owner it stopped before
 sending anything.
+On 23 December it deployed the build with payrolls, five verifiers and the vault, and every check
+below passed (testnet/deploy-kit/2026-12-23-payroll, vault `CAR6AIPT…`).
 
 After a deploy:
 

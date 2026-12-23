@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy the vault and its four verifiers from the recorded build (deploy/mainnet/build.json),
+# Deploy the vault and its five verifiers from the recorded build (deploy/mainnet/build.json),
 # with the owner, fee and deposit limits from a config file, then check the result read-only.
 #
 #   tools/deploy.sh testnet [config]     a throwaway CLI identity funded by Friendbot
