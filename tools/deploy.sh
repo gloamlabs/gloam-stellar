@@ -84,12 +84,15 @@ FEE_TO=$(cfg "d['fee_recipient']")
 [[ "$FEE_BPS" =~ ^[0-9]+$ ]] && [ "$FEE_BPS" -le 100 ] || die "config: fee_bps must be 0 to 100"
 LIMITS=$(python3 - "$CONFIG" <<'EOF'
 import json, sys
-from decimal import Decimal
+from decimal import Decimal, getcontext
+getcontext().prec = 60
 d = json.load(open(sys.argv[1]))
 out = []
 for l in d["limits"]:
     scale = Decimal(10) ** int(l["decimals"])
-    per, total = Decimal(l["per_deposit"]) * scale, Decimal(l["total"]) * scale
+    # "none": the largest amount the contract's i128 holds. It has no other way to say "no limit" (0 is closed).
+    units = lambda v: Decimal(2 ** 127 - 1) if v == "none" else Decimal(v) * scale
+    per, total = units(l["per_deposit"]), units(l["total"])
     assert per == per.to_integral() and total == total.to_integral(), "a limit has more decimals than the token"
     assert 0 < per <= total, l["symbol"] + ": need 0 < per_deposit <= total"
     out.append({"asset": l["asset"], "per_deposit": str(int(per)), "total": str(int(total))})

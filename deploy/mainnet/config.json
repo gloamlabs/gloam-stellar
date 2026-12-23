@@ -16,9 +16,9 @@
       "name": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
       "asset": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
       "decimals": 7,
-      "per_deposit": "",
-      "total": ""
+      "per_deposit": "none",
+      "total": "none"
     }
   ],
-  "_limits": "Circle's USDC (its asset contract on mainnet, name read from the network on 21 Dec 2026). Amounts in USDC; raising them later takes the 3-day notice, lowering them is immediate."
+  "_limits": "Circle's USDC (its asset contract on mainnet, name read from the network on 21 Dec 2026). \"none\" is no limit: the vault is given the largest amount it can hold, because it reads 0 as closed. Else an amount in USDC. Lowering a limit is immediate, down to 0 to close deposits; raising one takes the 3-day notice."
 }

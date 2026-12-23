@@ -80,7 +80,8 @@ before sending again. Circle can freeze USDC held by any account, the vault incl
 change.
 
 Still to do before the mainnet deploy: an independent review of this build, the owner
-account's signers, the fee recipient, the USDC limits, and a keeper account.
+account's signers, the fee recipient, and a keeper account. USDC has no deposit limit
+(`"none"` in the config); the owner can still close deposits at once.
 
 ## Payroll, 23 December 2026
 

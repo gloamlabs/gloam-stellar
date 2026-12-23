@@ -115,6 +115,10 @@ fn limit(asset: &Address, per_deposit: i128, total: i128) -> vault::Limit {
 /// Everything is created in a fixed order, so the test environment gives the same addresses
 /// every run (the fixtures' proofs are made for them).
 fn world() -> World {
+    world_with(1_000_000, 10_000_000)
+}
+
+fn world_with(per_deposit: i128, total: i128) -> World {
     let env = Env::default();
     let verifiers = vault::Verifiers {
         shield: deploy_verifier(&env, 1, "shield"),
@@ -126,7 +130,7 @@ fn world() -> World {
     let other = env.register_stellar_asset_contract_v2(issuer_admin).address();
     let [owner, treasury, alice, relayer, recipient, attacker] = core::array::from_fn(|_| Address::generate(&env));
     env.mock_all_auths();
-    let limits = SVec::from_array(&env, [limit(&asset, 1_000_000, 10_000_000), limit(&other, 1_000_000, 10_000_000)]);
+    let limits = SVec::from_array(&env, [limit(&asset, per_deposit, total), limit(&other, per_deposit, total)]);
     // the two-input send's verifier (circuit 6), made after everything the fixtures' proofs name
     let combine = deploy_verifier(&env, 6, "transfer2");
     let payroll = deploy_verifier(&env, 7, "payroll");
@@ -708,6 +712,27 @@ fn deposit_limits() {
     let fresh = Step::load("transfer_again").w(e, "payment");
     assert_eq!(w.try_shield(&w.asset, 501, &fresh, &a.proof(e)), Err(E::OverDepositLimit as u32));
     assert_eq!(w.try_shield(&w.asset, 500, &fresh, &a.proof(e)), Err(E::InvalidProof as u32));
+    w.assert_backed();
+}
+
+/// The mainnet config's "none": the largest amount an i128 holds, for one deposit and in all.
+#[test]
+fn no_deposit_limit() {
+    let w = world_with(i128::MAX, i128::MAX);
+    let e = &w.env;
+    let a = Step::load("shield_a");
+    let b = Step::load("shield_b");
+    assert_eq!(w.try_shield(&w.asset, 1000, &a.w(e, "commitment"), &a.proof(e)), Ok(0));
+    assert_eq!(w.try_shield(&w.asset, 500, &b.w(e, "commitment"), &b.proof(e)), Ok(1));
+    assert_eq!(w.vault.asset(&w.asset).deposited, 1_500);
+    // the running total can't wrap around: past the largest i128 a deposit is refused
+    let fresh = Step::load("transfer_again").w(e, "payment");
+    assert_eq!(w.try_shield(&w.asset, i128::MAX, &fresh, &a.proof(e)), Err(E::OverDepositLimit as u32));
+    // anything under it gets as far as its proof
+    assert_eq!(w.try_shield(&w.asset, 1_000_000_000_000_000, &fresh, &a.proof(e)), Err(E::InvalidProof as u32));
+    // the owner can still close deposits at once
+    w.vault.lower_deposit_limit(&w.asset, &0, &0);
+    assert_eq!(w.try_shield(&w.asset, 1, &fresh, &a.proof(e)), Err(E::OverDepositLimit as u32));
     w.assert_backed();
 }
 
