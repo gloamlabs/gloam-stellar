@@ -23,6 +23,7 @@
 // inspection: something is due.
 import { readFileSync } from "node:fs";
 import { Account, Address, Keypair, Networks, Operation, SorobanDataBuilder, TransactionBuilder, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { busy } from "./busy.ts";
 import { TESTNET } from "./stellar.ts";
 import { vaultEntries } from "./renewal.ts";
 
@@ -77,19 +78,6 @@ const url = rpcArg ?? (d.network === "testnet" ? TESTNET.rpcUrl : process.env.GL
 if (!url) throw Error("Mainnet: pass --rpc or set GLOAM_MAINNET_RPC");
 const server = new rpc.Server(url);
 if ((await server.getNetwork()).passphrase !== passphrase) throw Error("The RPC is on another network");
-
-/** Retry what an overloaded RPC turns away (it changes nothing), up to five times. */
-async function busy<T>(f: () => Promise<T>): Promise<T> {
-  for (let i = 0; ; i++) {
-    try {
-      return await f();
-    } catch (e) {
-      const code = (e as { code?: number }).code;
-      if (i === 4 || (code !== -32004 && code !== 429)) throw e;
-      await new Promise((r) => setTimeout(r, 3000 * (i + 1)));
-    }
-  }
-}
 
 const reader = new Account(Keypair.random().publicKey(), "0");
 const problems: string[] = [];

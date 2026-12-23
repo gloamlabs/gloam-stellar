@@ -11,6 +11,7 @@ import {
   xdr,
   type Transaction,
 } from "@stellar/stellar-sdk";
+import { busy } from "./busy.ts";
 
 export type NetworkConfig = { name: string; rpcUrl: string; passphrase: string; friendbot?: string };
 
@@ -181,13 +182,13 @@ export class Chain {
   }
 
   private async sendOnce(step: string, signer: Keypair, op: xdr.Operation, opts: InvokeOptions & { classic?: boolean }): Promise<Sent> {
-    const account = await this.server.getAccount(signer.publicKey());
+    const account = await busy(() => this.server.getAccount(signer.publicKey()), { missing: true });
     const raw = new TransactionBuilder(account, { fee: "1000", networkPassphrase: this.net.passphrase })
       .addOperation(op)
       .setTimeout(300)
       .build();
     const leeway = opts.extraInstructions ? { cpuInstructions: opts.extraInstructions } : undefined;
-    const sim = opts.classic ? null : await this.server.simulateTransaction(raw, leeway);
+    const sim = opts.classic ? null : await busy(() => this.server.simulateTransaction(raw, leeway));
     if (sim && rpc.Api.isSimulationError(sim)) {
       throw new Error(`${step}: simulation failed: ${sim.error}\n${diagnostics(sim.events)}`);
     }
@@ -213,7 +214,7 @@ export class Chain {
     if (res.hash !== expectedHash) throw new Error(`${step}: unexpected RPC transaction hash. Check ${expectedHash} before retrying.`);
     let got: rpc.Api.GetTransactionResponse | undefined;
     for (let i = 0; i < 90; i++) {
-      got = await this.server.getTransaction(res.hash);
+      got = await busy(() => this.server.getTransaction(res.hash));
       if (got.status !== rpc.Api.GetTransactionStatus.NOT_FOUND) break;
       await sleep(1000);
     }
@@ -292,24 +293,24 @@ export class Chain {
 
   /** Run a read-only call through simulation (nothing is sent). */
   async read(source: string, contract: string, method: string, args: xdr.ScVal[] = []): Promise<xdr.ScVal> {
-    const account = await this.server.getAccount(source);
+    const account = await busy(() => this.server.getAccount(source), { missing: true });
     const tx = new TransactionBuilder(account, { fee: "100", networkPassphrase: this.net.passphrase })
       .addOperation(Operation.invokeContractFunction({ contract, function: method, args }))
       .setTimeout(60)
       .build();
-    const sim = await this.server.simulateTransaction(tx);
+    const sim = await busy(() => this.server.simulateTransaction(tx));
     if (rpc.Api.isSimulationError(sim)) throw new Error(`${method}: ${sim.error}`);
     return (sim as rpc.Api.SimulateTransactionSuccessResponse).result!.retval;
   }
 
   /** Simulate a call that is expected to fail; returns the error text (or null if it would succeed). */
   async simulateError(source: string, contract: string, method: string, args: xdr.ScVal[]): Promise<string | null> {
-    const account = await this.server.getAccount(source);
+    const account = await busy(() => this.server.getAccount(source), { missing: true });
     const tx = new TransactionBuilder(account, { fee: "100", networkPassphrase: this.net.passphrase })
       .addOperation(Operation.invokeContractFunction({ contract, function: method, args }))
       .setTimeout(60)
       .build();
-    const sim = await this.server.simulateTransaction(tx);
+    const sim = await busy(() => this.server.simulateTransaction(tx));
     return rpc.Api.isSimulationError(sim) ? sim.error : null;
   }
 }
