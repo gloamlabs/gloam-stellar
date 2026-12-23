@@ -53,7 +53,8 @@ const MESSENGER = parseAbi([
 ]);
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const pin = `${root}experiments/exit/app-testnet.json`;
+// Another factory: GLOAM_EXIT_DEPLOYMENT, a deployment.json from tools/deploy.sh.
+const pin = process.env.GLOAM_EXIT_DEPLOYMENT ?? `${root}experiments/exit/app-testnet.json`;
 const chain = new Chain(TESTNET);
 assert.equal(USDC.contractId(Networks.TESTNET), CIRCLE.usdc);
 assert.equal((await chain.server.getNetwork()).passphrase, Networks.TESTNET);
@@ -98,7 +99,7 @@ if (mode === "deploy") {
 
 const app = JSON.parse(await readFile(`${root}experiments/two-input/app-testnet.json`, "utf8"));
 const deployed = JSON.parse(await readFile(pin, "utf8"));
-const factory = deployed.factory as string;
+const factory = (deployed.exit?.factory ?? deployed.factory) as string;
 const out = `${root}experiments/exit/testnet/${new Date().toISOString().replace(/[:.]/g, "-")}`;
 await mkdir(out, { recursive: true });
 const result: Record<string, unknown> = { network: "testnet", status: "running", vault: app.contract, factory, keys: "Made for this run, held in memory only." };

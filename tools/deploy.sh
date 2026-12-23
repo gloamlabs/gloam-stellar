@@ -313,6 +313,8 @@ if messenger:
 json.dump(d, open(os.path.join(out, "deployment.json"), "w"), indent=2)
 print(json.dumps(d, indent=2))
 EOF
+# Mainnet gives a new entry 120 days; testnet gives the factory 7, so extend what is low first.
+[ "$NET" = mainnet ] || ( cd tools/client && node src/keeper.ts "$OUT/deployment.json" --renew >/dev/null )
 say "Checking the deployment read-only"
 ( cd tools/client && node src/check-deployment.ts "$OUT/deployment.json" ${GLOAM_MAINNET_RPC:+--rpc "$GLOAM_MAINNET_RPC"} )
 say "Deployed: $OUT/deployment.json"
