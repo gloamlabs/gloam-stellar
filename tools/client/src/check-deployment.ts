@@ -78,6 +78,7 @@ const verifiers: [string, string, number][] = [
   ["transfer", d.verifiers.transfer, 5],
   ["unshield", d.verifiers.unshield, 3],
   ["combine", d.combine, 6],
+  ["payroll", d.payroll, 7],
 ];
 for (const [name, id, circuit] of verifiers) {
   const i = await instance(id);
@@ -93,9 +94,9 @@ lifetimes.push(["vault", v.left]);
 same("vault owner", await call(d.contract, "owner"), d.owner);
 same("vault fee", await call(d.contract, "fee"), { bps: d.fee.bps, recipient: d.fee.recipient });
 same("vault verifiers", await call(d.contract, "verifiers"), d.verifiers);
-// No function returns the two-input verifier, so read it from the vault's own storage: a vault
+// The vault also names the verifiers of its two prepared paths: two notes, and payroll. A vault
 // built with any other contract that answers "circuit 6, ready" would otherwise pass.
-same("vault two-input verifier", v.stored.get("CombineVerifier") ?? null, d.combine);
+same("vault two-input and payroll verifiers", await call(d.contract, "prepared_verifiers"), [d.combine, d.payroll]);
 for (const l of d.limits as { asset: string; per_deposit: string; total: string }[]) {
   const s = (await call(d.contract, "asset", [Address.fromString(l.asset).toScVal()])) as { per_deposit: bigint; total: bigint; deposited: bigint };
   same(`deposit limits for ${l.asset}`, { per_deposit: s.per_deposit, total: s.total }, { per_deposit: BigInt(l.per_deposit), total: BigInt(l.total) });

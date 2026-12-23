@@ -22,11 +22,12 @@ fn load(name: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<[u8; 32]>) {
     (blob, p1, p2, pubs)
 }
 
-const ALL: [(Circuit, &str); 4] = [
+const ALL: [(Circuit, &str); 5] = [
     (Circuit::Shield, "shield"),
     (Circuit::Transfer, "transfer"),
     (Circuit::Unshield, "unshield"),
     (Circuit::TransferMemo, "transfer_memo"),
+    (Circuit::Payroll, "payroll"),
 ];
 
 /// The memo-bound transfer refuses a proof for another message, a proof without one and the

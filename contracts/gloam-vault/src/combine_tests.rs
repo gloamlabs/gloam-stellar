@@ -42,10 +42,11 @@ impl World {
             unshield: deploy(&env, 3, "unshield"),
         };
         let combine = deploy(&env, 6, "transfer2");
+        let payroll = deploy(&env, 7, "payroll");
         let owner = Address::generate(&env);
         let treasury = Address::generate(&env);
         let sender = Address::generate(&env);
-        let id = env.register(vault::WASM, (owner, verifiers, 50u32, treasury, Vec::<vault::Limit>::new(&env), combine));
+        let id = env.register(vault::WASM, (owner, verifiers, 50u32, treasury, Vec::<vault::Limit>::new(&env), combine, payroll));
         let pubs = words(&env, "transfer2.pub");
         let state = words(&env, "state.pub");
         // Test-host fixture injection. No minting or production backdoor is added.

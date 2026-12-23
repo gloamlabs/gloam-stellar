@@ -11,6 +11,10 @@
 //! - `stage`, then `unshield`: cash out a note to any address, less the cash-out fee, which
 //!   stays in the vault until anyone calls `collect_fees` to send it to the fee recipient.
 //!
+//! - `stage`, `prepare_many`, then `settle_many`: a payroll. One note in, up to 25 payments and
+//!   the change out, with one proof (circuit 7, `experiments/payroll/payroll.circom`). The
+//!   payments' sealed messages go in together and the proof binds them.
+//!
 //! Transfer and unshield proofs are about 150 KB, more than one transaction holds (132,096
 //! bytes), so the start of the proof goes in first with `stage` and the transaction that spends
 //! the note carries the rest. Staged parts are keyed by (sender, Keccak of the whole proof,
@@ -61,6 +65,10 @@ pub const MAX_PARTS: u32 = 4;
 pub const MAX_PROOF: u32 = 300000;
 /// Largest payment message.
 pub const MAX_MEMO: u32 = 8_192;
+/// Most payments one payroll proof makes (circuit 7).
+pub const MAX_PEOPLE: u32 = 25;
+/// Largest message of a payroll, for all its payments together.
+pub const MAX_PAYROLL_MEMO: u32 = 32_768;
 
 // TTLs in ledgers (about 5 seconds each). Mainnet: 120 days, the network's minimum for a new
 // persistent entry, renewed once under 30 days. The `testnet` feature keeps the values the
@@ -142,10 +150,12 @@ enum Key {
     Owner,
     Verifiers,
     CombineVerifier,
+    PayrollVerifier,
     RecordCount,
     Head,
     Record(BytesN<32>),
     Prepared2(Address, BytesN<32>),
+    PreparedMany(Address, BytesN<32>),
     Fee,
     Tree,
     Asset(Address),
@@ -191,6 +201,7 @@ pub enum Error {
     BadLimit = 29,
     DuplicateInput = 30,
     PreparedMissing = 31,
+    BadPeopleCount = 32,
 }
 
 #[contractevent]
@@ -200,6 +211,19 @@ pub struct Combined {
     pub nullifier0: BytesN<32>,
     pub nullifier1: BytesN<32>,
     pub payment: BytesN<32>,
+    pub change: BytesN<32>,
+    pub index: u32,
+    pub root: BytesN<32>,
+}
+
+/// A payroll: `nullifier` spent into the notes `payments` from `index` on, then `change`. The
+/// sealed messages are in the vault's history entry only: an event cannot hold them.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PaidMany {
+    #[topic]
+    pub nullifier: BytesN<32>,
+    pub payments: Vec<BytesN<32>>,
     pub change: BytesN<32>,
     pub index: u32,
     pub root: BytesN<32>,
@@ -419,12 +443,13 @@ fn take_proof(env: &Env, sender: &Address, proof_hash: &BytesN<32>, parts: u32, 
     proof
 }
 
-/// Insert one or two notes, record the new root among the recent roots, and return (first
+/// Insert up to `tree::MAX_LEAVES` notes, record the new root among the recent roots, and return (first
 /// index, root). Writes only the tree's entry, whatever the tree holds.
 fn insert(env: &Env, leaves: &[&BytesN<32>]) -> (u32, BytesN<32>) {
     let h = Poseidon::new(env);
     let mut t = load_tree(env);
-    let mut xs = [U256::from_u32(env, 0), U256::from_u32(env, 0)];
+    let zero = U256::from_u32(env, 0);
+    let mut xs: [U256; tree::MAX_LEAVES] = core::array::from_fn(|_| zero.clone());
     for (i, l) in leaves.iter().enumerate() {
         xs[i] = to_u256(env, l);
     }
@@ -500,11 +525,15 @@ impl GloamVault {
     /// (circuit 3) verifier contracts, each checked to be for its circuit and fully loaded.
     /// They can never change. `limits`: the assets listed at deploy; anything else is listed
     /// later through the 3-day notice.
-    pub fn __constructor(env: Env, owner: Address, verifiers: Verifiers, fee_bps: u32, fee_recipient: Address, limits: Vec<Limit>, combine_verifier: Address) {
+    pub fn __constructor(env: Env, owner: Address, verifiers: Verifiers, fee_bps: u32, fee_recipient: Address, limits: Vec<Limit>, combine_verifier: Address, payroll_verifier: Address) {
         let cv = VerifierClient::new(&env, &combine_verifier);
         ensure(&env, cv.circuit() == 6, Error::WrongVerifier);
         ensure(&env, cv.ready(), Error::VerifierNotReady);
         env.storage().instance().set(&Key::CombineVerifier, &combine_verifier);
+        let pv = VerifierClient::new(&env, &payroll_verifier);
+        ensure(&env, pv.circuit() == 7, Error::WrongVerifier);
+        ensure(&env, pv.ready(), Error::VerifierNotReady);
+        env.storage().instance().set(&Key::PayrollVerifier, &payroll_verifier);
         env.storage().instance().set(&Key::Head, &BytesN::from_array(&env, &[0u8; 32]));
         env.storage().instance().set(&Key::RecordCount, &0u32);
         for (addr, id) in [(&verifiers.shield, 1u32), (&verifiers.transfer, 5), (&verifiers.unshield, 3)] {
@@ -668,6 +697,78 @@ impl GloamVault {
         check_combine(&env, &root, &nullifier0, &nullifier1, &payment, &change, &memo);
         env.storage().temporary().remove(&key);
         apply_combine(env, nullifier0, nullifier1, payment, change, memo)
+    }
+
+    // ───────────────────────────────────────────────────────── payroll
+
+    /// Verify a payroll without spending: the note behind `nullifier` into `payments` (1 to
+    /// `MAX_PEOPLE`) and `change`. `memo_hash` is the Keccak-256 of the payments' sealed
+    /// messages, which `settle_many` posts; the proof binds it. The receipt is scoped to this
+    /// contract, caller and statement, and lasts one day, as `prepare2`'s. `sender` authorizes
+    /// (proof_hash, parts, statement).
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_many(env: Env, sender: Address, proof_hash: BytesN<32>, parts: u32, tail: Bytes,
+        root: BytesN<32>, nullifier: BytesN<32>, payments: Vec<BytesN<32>>, change: BytesN<32>,
+        memo_hash: BytesN<32>) {
+        let statement = payroll_statement(&env, &root, &nullifier, &payments, &change, &memo_hash);
+        sender.require_auth_for_args((proof_hash.clone(), parts, statement.clone()).into_val(&env));
+        check_payroll(&env, &root, &nullifier, &payments, &change);
+        let proof = take_proof(&env, &sender, &proof_hash, parts, &tail);
+        // root, nullifier, one word per slot (zero when unused), change, the messages' word
+        let mut inputs = [[0u8; 32]; MAX_PEOPLE as usize + 4];
+        inputs[0] = root.to_array();
+        inputs[1] = nullifier.to_array();
+        for (i, p) in payments.iter().enumerate() {
+            inputs[2 + i] = p.to_array();
+        }
+        inputs[MAX_PEOPLE as usize + 2] = change.to_array();
+        inputs[MAX_PEOPLE as usize + 3] = memo_word_of_hash(memo_hash.to_array());
+        let verifier: Address = env.storage().instance().get(&Key::PayrollVerifier).unwrap();
+        require_proof(&env, &verifier, &proof, &inputs);
+        let key = Key::PreparedMany(sender, statement);
+        let expires = env.ledger().sequence().checked_add(DAY).unwrap();
+        env.storage().temporary().set(&key, &expires);
+        env.storage().temporary().extend_ttl(&key, DAY, DAY);
+        keep_instance(&env);
+    }
+
+    /// Consume a payroll's receipt, spend its note and add every payment and the change in one
+    /// transaction: all of them land or none does. `memo` holds the sealed messages whose hash
+    /// was prepared. `sender` authorizes (statement). Returns the first payment's index.
+    pub fn settle_many(env: Env, sender: Address, root: BytesN<32>, nullifier: BytesN<32>,
+        payments: Vec<BytesN<32>>, change: BytesN<32>, memo: Bytes) -> u32 {
+        ensure(&env, memo.len() <= MAX_PAYROLL_MEMO, Error::MemoTooLarge);
+        let memo_hash = env.crypto().keccak256(&memo).to_bytes();
+        let statement = payroll_statement(&env, &root, &nullifier, &payments, &change, &memo_hash);
+        sender.require_auth_for_args((statement.clone(),).into_val(&env));
+        let key = Key::PreparedMany(sender, statement);
+        let expires: u32 = env.storage().temporary().get(&key).unwrap_or(0);
+        ensure(&env, expires != 0 && env.ledger().sequence() <= expires, Error::PreparedMissing);
+        check_payroll(&env, &root, &nullifier, &payments, &change);
+        env.storage().temporary().remove(&key);
+
+        set_flag(&env, &Key::Spent(nullifier.clone()));
+        let mut leaves: [&BytesN<32>; tree::MAX_LEAVES] = [&change; tree::MAX_LEAVES];
+        let words: [BytesN<32>; MAX_PEOPLE as usize] =
+            core::array::from_fn(|i| payments.get(i as u32).unwrap_or_else(|| change.clone()));
+        let n = payments.len() as usize;
+        for i in 0..n {
+            leaves[i] = &words[i];
+        }
+        for c in &leaves[..n + 1] {
+            set_flag(&env, &Key::Seen((*c).clone()));
+        }
+        let (index, new_root) = insert(&env, &leaves[..n + 1]);
+        keep_instance(&env);
+        record(&env, Record::Payroll(env.ledger().sequence(), index, new_root.clone(), payments.clone(), change.clone(), nullifier.clone(), memo));
+        PaidMany { nullifier, payments, change, index, root: new_root }.publish(&env);
+        index
+    }
+
+    /// The verifier contracts of the prepared paths: two notes (circuit 6), payroll (circuit 7).
+    pub fn prepared_verifiers(env: Env) -> (Address, Address) {
+        let inst = env.storage().instance();
+        (inst.get(&Key::CombineVerifier).unwrap(), inst.get(&Key::PayrollVerifier).unwrap())
     }
 
     // ───────────────────────────────────────────────────────── cash out
@@ -899,6 +1000,8 @@ pub enum Record {
     Deposit(u32, u32, BytesN<32>, BytesN<32>, Address, Address, i128),
     Payment(u32, u32, BytesN<32>, BytesN<32>, BytesN<32>, Vec<BytesN<32>>, Bytes),
     Withdrawal(u32, BytesN<32>, Address, Address, i128, i128),
+    /// ledger, first payment's index, root, payments, change, nullifier, sealed messages
+    Payroll(u32, u32, BytesN<32>, Vec<BytesN<32>>, BytesN<32>, BytesN<32>, Bytes),
 }
 
 fn count(env: &Env) -> u32 {
@@ -913,10 +1016,15 @@ fn head(env: &Env) -> BytesN<32> {
 // operation lands. Use a unique value already fixed by this operation instead.
 // The pointer and count live in the instance, always part of the footprint.
 fn record(env: &Env, entry: Record) {
+    let first: BytesN<32>;
     let (tag, word) = match &entry {
         Record::Deposit(_, _, _, commitment, ..) => (0u32, commitment),
         Record::Payment(_, _, _, payment, ..) => (1u32, payment),
         Record::Withdrawal(_, nullifier, ..) => (2u32, nullifier),
+        Record::Payroll(_, _, _, payments, ..) => {
+            first = payments.get_unchecked(0);
+            (3u32, &first)
+        }
     };
     let id = env.crypto().sha256(&(tag, word.clone()).to_xdr(env)).to_bytes();
     let key = Key::Record(id.clone());
@@ -936,14 +1044,42 @@ impl GloamVault {
         let end = BytesN::from_array(&env, &[0u8; 32]);
         let mut cursor = if start == end { head(&env) } else { start };
         let mut page = Vec::new(&env);
-        while cursor != end && page.len() < 8 {
+        // up to 8 entries; a payroll's messages are as long as 4 other entries
+        let mut weight = 0;
+        while cursor != end && weight < 8 {
             let (previous, entry): (BytesN<32>, Record) =
                 env.storage().persistent().get(&Key::Record(cursor)).unwrap();
+            weight += if matches!(entry, Record::Payroll(..)) { 4 } else { 1 };
             page.push_back(entry);
             cursor = previous;
         }
         (count(&env), Self::root(env), page, cursor)
     }
+}
+
+/// What a payroll's receipt stands for: every public input, with the messages by their hash.
+fn payroll_statement(env: &Env, root: &BytesN<32>, nullifier: &BytesN<32>, payments: &Vec<BytesN<32>>,
+    change: &BytesN<32>, memo_hash: &BytesN<32>) -> BytesN<32> {
+    let encoded = (root.clone(), nullifier.clone(), payments.clone(), change.clone(), memo_hash.clone()).to_xdr(env);
+    env.crypto().keccak256(&encoded).to_bytes()
+}
+/// Checked when a payroll is prepared and again when it settles.
+fn check_payroll(env: &Env, root: &BytesN<32>, nullifier: &BytesN<32>, payments: &Vec<BytesN<32>>, change: &BytesN<32>) {
+    let n = payments.len();
+    ensure(env, n > 0 && n <= MAX_PEOPLE, Error::BadPeopleCount);
+    field_word(env, root);
+    field_word(env, nullifier);
+    let mut seen = [[0u8; 32]; tree::MAX_LEAVES];
+    check_new_commitment(env, change);
+    seen[0] = change.to_array();
+    for (i, p) in payments.iter().enumerate() {
+        check_new_commitment(env, &p);
+        let w = p.to_array();
+        ensure(env, !seen[..i + 1].contains(&w), Error::DuplicateCommitment);
+        seen[i + 1] = w;
+    }
+    ensure(env, !flag(env, &Key::Spent(nullifier.clone())), Error::AlreadySpent);
+    ensure(env, known_root(env, root), Error::UnknownRoot);
 }
 
 // Helpers are outside the generated contract impl.
@@ -1051,3 +1187,5 @@ impl GloamVault {
 
 #[cfg(test)]
 mod combine_tests;
+#[cfg(test)]
+mod payroll_tests;

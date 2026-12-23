@@ -8,7 +8,7 @@
 //! a pair whose first leaf has an even index costs 20 hashes instead of 40 (an odd one costs 20
 //! plus the number of levels before the paths meet). The resulting root and stored subtrees are
 //! the same as two single inserts; only the root between the two is never formed, so it is not
-//! a known root.
+//! a known root. A payroll puts up to `MAX_LEAVES` notes in the same way.
 //!
 //! The tree's entry also holds the last `RECENT_ROOTS` roots, the roots a proof may be made
 //! against. They live in this one entry rather than one entry per root so that every insert
@@ -26,6 +26,8 @@ pub const CAPACITY: u32 = 1 << DEPTH;
 /// was made against (minutes even if every ledger were full of vault calls; tools/fees.py has
 /// the cost of the entry's size).
 pub const RECENT_ROOTS: u32 = 256;
+/// The most leaves one insert takes: a payroll's payments and its change.
+pub const MAX_LEAVES: usize = 26;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -72,45 +74,45 @@ impl Tree {
         ring.chunks_exact(32).any(|r| r == root)
     }
 
-    /// Insert one or two leaves at `next`, `next + 1`. Returns the first leaf's index, or None
-    /// when they do not fit. The caller checks each leaf is a canonical, non-zero word.
+    /// Insert up to `MAX_LEAVES` leaves at `next` onwards. Returns the first leaf's index, or
+    /// None when they do not fit. The caller checks each leaf is a canonical, non-zero word.
     pub fn insert(&mut self, env: &Env, h: &Poseidon, leaves: &[U256]) -> Option<u32> {
-        let n = leaves.len() as u32;
-        if n == 0 || n > 2 || self.next.checked_add(n)? > CAPACITY {
+        let n = leaves.len();
+        if n == 0 || n > MAX_LEAVES || self.next.checked_add(n as u32)? > CAPACITY {
             return None;
         }
         let first = self.next;
-        // the nodes written at the current height: (index, hash), at most two, in index order
-        let mut nodes: [(u32, Option<U256>); 2] = [(first, Some(leaves[0].clone())), (first + 1, leaves.get(1).cloned())];
-        let mut count = n as usize;
+        // the nodes written at the current height: `count` of them, side by side from index `at`
+        let mut nodes: [Option<U256>; MAX_LEAVES] = core::array::from_fn(|i| leaves.get(i).cloned());
+        let (mut at, mut count) = (first, n);
         for level in 0..DEPTH {
-            let mut next_nodes: [(u32, Option<U256>); 2] = [(0, None), (0, None)];
-            let mut k = 0;
-            let mut i = 0;
+            let (mut i, mut k) = (0, 0);
             while i < count {
-                let (idx, ref node) = nodes[i];
-                let node = node.clone().unwrap();
-                let parent = if idx % 2 == 0 {
-                    self.filled.set(level, node.clone());
-                    if i + 1 < count && nodes[i + 1].0 == idx + 1 {
-                        let right = nodes[i + 1].1.clone().unwrap();
-                        i += 1;
-                        h.hash(&node, &right)
-                    } else {
-                        h.hash(&node, &u256(env, &ZEROS[level as usize]))
-                    }
-                } else {
+                let node = nodes[i].take().unwrap();
+                let parent = if (at + i as u32) % 2 == 1 {
+                    // only the first node can be a right one here: its left was stored before
                     h.hash(&self.filled.get_unchecked(level), &node)
+                } else if i + 1 < count {
+                    let right = nodes[i + 1].take().unwrap();
+                    // the last left node at this height is what a later right node pairs with
+                    if i + 2 == count {
+                        self.filled.set(level, node.clone());
+                    }
+                    i += 1;
+                    h.hash(&node, &right)
+                } else {
+                    self.filled.set(level, node.clone());
+                    h.hash(&node, &u256(env, &ZEROS[level as usize]))
                 };
-                next_nodes[k] = (idx / 2, Some(parent));
+                nodes[k] = Some(parent);
                 k += 1;
                 i += 1;
             }
-            nodes = next_nodes;
+            at /= 2;
             count = k;
         }
-        self.root = nodes[0].1.clone().unwrap();
-        self.next = first + n;
+        self.root = nodes[0].take().unwrap();
+        self.next = first + n as u32;
         Some(first)
     }
 }
@@ -150,7 +152,7 @@ mod tests {
         let mut leaves = std::vec::Vec::new();
         let mut v = 1u32;
         // singles and pairs at even and odd indices, across several subtree boundaries
-        for batch in [1usize, 2, 1, 2, 2, 1, 1, 2, 2, 2, 1, 2, 1] {
+        for batch in [1usize, 2, 1, 2, 2, 1, 1, 2, 2, 2, 1, 2, 1, 3, 26, 1, 25, 7, 2, 26, 16, 5, 26] {
             let new: std::vec::Vec<U256> = (0..batch).map(|j| U256::from_u32(&env, 1000 + v + j as u32)).collect();
             v += batch as u32;
             let at = t.insert(&env, &h, &new).unwrap();
@@ -167,7 +169,7 @@ mod tests {
         assert_eq!(one_by_one, t);
     }
 
-    fn word(env: &Env, x: &U256) -> [u8; 32] {
+    fn word(_env: &Env, x: &U256) -> [u8; 32] {
         let mut w = [0u8; 32];
         x.to_be_bytes().copy_into_slice(&mut w);
         w
@@ -209,7 +211,11 @@ mod tests {
         let mut t = Tree::empty(&env);
         let x = U256::from_u32(&env, 7);
         assert_eq!(t.insert(&env, &h, &[]), None);
-        assert_eq!(t.insert(&env, &h, &[x.clone(), x.clone(), x.clone()]), None);
+        let many: std::vec::Vec<U256> = (0..MAX_LEAVES + 1).map(|_| x.clone()).collect();
+        assert_eq!(t.insert(&env, &h, &many), None);
+        t.next = CAPACITY - 25;
+        assert_eq!(t.insert(&env, &h, &many[..26]), None);
+        assert_eq!(t.insert(&env, &h, &many[..25]), Some(CAPACITY - 25));
         t.next = CAPACITY - 1;
         assert_eq!(t.insert(&env, &h, &[x.clone(), x.clone()]), None);
         assert_eq!(t.insert(&env, &h, &[x.clone()]), Some(CAPACITY - 1));

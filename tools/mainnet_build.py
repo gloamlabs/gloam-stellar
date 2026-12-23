@@ -11,7 +11,7 @@ The mainnet build also says whether the testnet app vault (experiments/two-input
 deployed by tools/client/src/deploy-app-testnet.ts) runs it.
 
 The mainnet vault must not export the direct two-input send (`transfer2`), only the prepared
-path (`prepare2`, `settle2`). One verifier build serves every circuit (1, 3, 5 and 6), one
+path (`prepare2`, `settle2`). One verifier build serves every circuit (1, 3, 5, 6 and 7), one
 instance per circuit. Nothing here deploys or signs.
 """
 import hashlib
@@ -56,7 +56,7 @@ build("gloam-vault")
 vault = WASM / "gloam_vault.wasm"
 vault_hash = sha256(vault)
 exported = functions(vault)
-for needed in ["shield", "transfer", "prepare2", "settle2", "unshield", "history", "keep"]:
+for needed in ["shield", "transfer", "prepare2", "settle2", "prepare_many", "settle_many", "unshield", "history", "keep"]:
     assert needed in exported, f"the vault does not export {needed}"
 
 if TESTNET:
@@ -80,7 +80,7 @@ record = {
     "vault": {"file": "target/wasm32v1-none/release/gloam_vault.wasm", "sha256": vault_hash,
               "bytes": vault.stat().st_size, "functions": sorted(exported)},
     "verifier": {"file": "target/wasm32v1-none/release/gloam_pq_verifier.wasm", "sha256": verifier_hash,
-                 "bytes": verifier.stat().st_size, "circuits": [1, 3, 5, 6]},
+                 "bytes": verifier.stat().st_size, "circuits": [1, 3, 5, 6, 7]},
 }
 dest = ROOT / "deploy/mainnet/build.json"
 dest.parent.mkdir(parents=True, exist_ok=True)

@@ -23,3 +23,6 @@ tools/client/artifacts
 /vault-meter.json
 # written by tools/mainnet_build.py for each build; the PR and deploy notes carry the hashes
 /deploy/mainnet/build.json
+
+# experiments/payroll: circuit, prover and proofs, rebuilt by run.py
+/experiments/payroll/build/

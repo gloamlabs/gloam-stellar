@@ -86,6 +86,13 @@ const TRANSFER_MEMO_PARTS: [&[u8; 64]; 2] = [
 
 const TRANSFER2_PARTS: [&[u8; 64]; 2] = [b"e16a49cd45e412c80959e64801db001c4fb45ea8024c334fc2ecbdf74455ce58", b"5c52fa1178cb7a3467a164744b81dfbca03e6545af94d9f09e19a219263ea93c"];
 
+/// experiments/payroll/result.json, blob_part_keccak256.
+const PAYROLL_PARTS: [&[u8; 64]; 3] = [
+    b"446d48824d0c442f3bd3ca6ccb2e5bcfa5ffcd1adf547c4e3dbc07ea4ab6b4b9",
+    b"e36377b1c1568cf4febfcfc797eddfa70e12128a5c870d7a98610c3570fb7d6b",
+    b"00ba007b182920b82e3a23cc02f6f105a99b4ca5ba669eb45c58e7a6ffa055e0",
+];
+
 pub fn part_digests(c: Circuit) -> &'static [&'static [u8; 64]] {
     match c {
         Circuit::Shield => &SHIELD_PARTS,
@@ -93,6 +100,7 @@ pub fn part_digests(c: Circuit) -> &'static [&'static [u8; 64]] {
         Circuit::Unshield => &UNSHIELD_PARTS,
         Circuit::Transfer2 => &TRANSFER2_PARTS,
         Circuit::TransferMemo => &TRANSFER_MEMO_PARTS,
+        Circuit::Payroll => &PAYROLL_PARTS,
     }
 }
 

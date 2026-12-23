@@ -212,6 +212,7 @@ verifier 1 shield
 verifier 5 transfer_memo
 verifier 3 unshield
 verifier 6 transfer2
+verifier 7 payroll
 
 # ---------------------------------------------------------------- vault
 if [ ! -s "$OUT/vault.id" ]; then
@@ -219,7 +220,8 @@ if [ ! -s "$OUT/vault.id" ]; then
   VERIFIERS=$(printf '{"shield":"%s","transfer":"%s","unshield":"%s"}' "$(cat "$OUT/shield.id")" "$(cat "$OUT/transfer_memo.id")" "$(cat "$OUT/unshield.id")")
   send deploy-vault run deploy --wasm-hash "$VAULT_SHA" -- \
     --owner "$OWNER" --verifiers "$VERIFIERS" --fee_bps "$FEE_BPS" --fee_recipient "$FEE_TO" \
-    --limits "$LIMITS" --combine_verifier "$(cat "$OUT/transfer2.id")"
+    --limits "$LIMITS" --combine_verifier "$(cat "$OUT/transfer2.id")" \
+    --payroll_verifier "$(cat "$OUT/payroll.id")"
   id=$(tail -1 "$OUT/deploy-vault.out")
   [[ "$id" =~ ^C[A-Z2-7]{55}$ ]] || die "deploy-vault gave no contract id"
   echo "$id" >"$OUT/vault.id"
@@ -233,7 +235,7 @@ tx = lambda n: rd(n + ".hash") if os.path.exists(os.path.join(out, n + ".hash"))
 d = {
     "network": net, "passphrase": passphrase, "contract": rd("vault.id"),
     "verifiers": {"shield": rd("shield.id"), "transfer": rd("transfer_memo.id"), "unshield": rd("unshield.id")},
-    "combine": rd("transfer2.id"),
+    "combine": rd("transfer2.id"), "payroll": rd("payroll.id"),
     "code_hash": vault_sha, "verifier_code_hash": verifier_sha,
     "owner": owner, "fee": {"bps": int(bps), "recipient": fee_to}, "limits": json.loads(limits),
     "tx": tx("deploy-vault"), "deployed_from": commit,

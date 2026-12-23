@@ -106,12 +106,14 @@ case "${1:-all}" in
     deploy 5 transfer_memo
     deploy 3 unshield
     deploy 6 transfer2
+    deploy 7 payroll
     {
       printf '{\n  "network": "testnet",\n  "verifier_code_hash": "%s",\n' "$(shasum -a 256 "$WASM" | cut -d' ' -f1)"
       printf '  "shield": "%s",\n' "$(stellar contract alias show "$ALIAS-shield" --network "$NET")"
       printf '  "transfer": "%s",\n' "$(stellar contract alias show "$ALIAS-transfer_memo" --network "$NET")"
       printf '  "unshield": "%s",\n' "$(stellar contract alias show "$ALIAS-unshield" --network "$NET")"
-      printf '  "combine": "%s"\n}\n' "$(stellar contract alias show "$ALIAS-transfer2" --network "$NET")"
+      printf '  "combine": "%s",\n' "$(stellar contract alias show "$ALIAS-transfer2" --network "$NET")"
+      printf '  "payroll": "%s"\n}\n' "$(stellar contract alias show "$ALIAS-payroll" --network "$NET")"
     } >"$OUT/verifiers.json"
     cat "$OUT/verifiers.json"
     exit 0

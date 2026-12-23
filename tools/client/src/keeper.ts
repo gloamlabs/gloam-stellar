@@ -108,7 +108,7 @@ const codeKey = (hash: string) => xdr.LedgerKey.contractCode(new xdr.LedgerKeyCo
 // its instance, code and every blob part; the vault's instance, code, tree and listed assets are
 // named directly.
 const core = new Map<string, xdr.LedgerKey>();
-const verifiers = new Set<string>([...Object.values(d.verifiers as Record<string, string>), d.combine]);
+const verifiers = new Set<string>([...Object.values(d.verifiers as Record<string, string>), d.combine, d.payroll]);
 for (const v of verifiers) {
   try {
     const sim = await simulate(v, "ready");

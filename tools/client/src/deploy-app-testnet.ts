@@ -35,11 +35,11 @@ await chain.fund(owner);
 const code = await chain.upload("upload-app-vault", payer, wasm);
 // Construction checks every verifier's circuit.
 const deployed = await chain.create("deploy-app-vault", payer, code, [
-  ...constructorArgs(owner, verifiers, 0, owner, limits), addr(pinned.combine),
+  ...constructorArgs(owner, verifiers, 0, owner, limits), addr(pinned.combine), addr(pinned.payroll),
 ]);
 const app = {
   network: "testnet", contract: deployed.id, ledger: deployed.record.ledger, tx: deployed.record.hash,
-  assets, verifiers, combine: pinned.combine, code_hash: build.vault.sha256, verifier_code_hash: build.verifier.sha256,
+  assets, verifiers, combine: pinned.combine, payroll: pinned.payroll, code_hash: build.vault.sha256, verifier_code_hash: build.verifier.sha256,
   owner, build: { commit: build.commit, features: "default (mainnet)" },
 };
 await writeFile(process.argv[5]!, JSON.stringify(app, null, 2) + "\n", { flag: "wx" });

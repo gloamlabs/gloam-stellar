@@ -25,11 +25,12 @@ struct Case {
     name: &'static str,
 }
 
-const CASES: [Case; 4] = [
+const CASES: [Case; 5] = [
     Case { id: 1, name: "shield" },
     Case { id: 2, name: "transfer" },
     Case { id: 3, name: "unshield" },
     Case { id: 5, name: "transfer_memo" },
+    Case { id: 7, name: "payroll" },
 ];
 
 const BLOB_PART: usize = 60_000;
