@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/gloam-pq-verify", "contracts/pq-verifier", "contracts/pq-bench", "contracts/gloam-vault"]
+members = ["crates/gloam-pq-verify", "contracts/pq-verifier", "contracts/pq-bench", "contracts/gloam-vault", "contracts/gloam-exit", "contracts/gloam-exit-factory"]
 
 [profile.release]
 opt-level = 3

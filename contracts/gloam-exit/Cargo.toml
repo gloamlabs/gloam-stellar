@@ -1,0 +1,17 @@
+[package]
+name = "gloam-exit"
+version = "0.1.0"
+edition = "2021"
+description = "An address whose USDC can only leave by a Circle CCTP burn to one fixed destination"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = "30.0.0"
+
+[dev-dependencies]
+soroban-sdk = { version = "30.0.0", features = ["testutils"] }
