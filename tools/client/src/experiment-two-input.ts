@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Asset, Keypair, Operation, scValToNative } from '@stellar/stellar-sdk';
+import { Asset, Keypair, scValToNative } from '@stellar/stellar-sdk';
 import { generateReceiveKey } from '@gloamtrade/sdk';
 import { loadProverFiles } from './artifacts.ts';
 import { saveChange, recoverChange } from "./change.ts";
@@ -18,6 +18,7 @@ import { saveReceipt } from './receipt.ts';
 import { Prover } from './prover.ts';
 import { scanPayments, sealPayment } from './memo.ts';
 import { Chain, TESTNET } from './stellar.ts';
+import { fundTestnetUsdc, TESTNET_USDC } from './testnetUsdc.ts';
 import { Vault, addr, bytes, constructorArgs, u32, word } from './vault.ts';
 
 const args = process.argv.slice(2);
@@ -40,7 +41,7 @@ const chain = new Chain(TESTNET);
 const payer = Keypair.random();
 const recipient = Keypair.random();
 const treasury = Keypair.random();
-const token = symbol === 'USDC' ? new Asset('USDC', 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5') : Asset.native();
+const token = symbol === 'USDC' ? TESTNET_USDC : Asset.native();
 const asset = token.contractId(TESTNET.passphrase);
 const unit = symbol === 'USDC' ? 1_000_000n : 10_000_000n;
 const output = join(experiment, 'testnet', new Date().toISOString().replace(/[:.]/g, '-'));
@@ -75,13 +76,7 @@ try {
   const pinned = verifierFile ? JSON.parse(await readFile(verifierFile, 'utf8')) as Record<string, string> : undefined;
   for (const k of [payer, recipient, treasury]) await chain.fund(k.publicKey());
   if (symbol === 'USDC') {
-    for (const [name, k] of [['payer', payer], ['recipient', recipient], ['treasury', treasury]] as const) {
-      await chain.send(`trustline-${name}`, k, Operation.changeTrust({ asset: token, limit: '10' }), { classic: true });
-    }
-    await chain.send('fund-testnet-usdc', payer, Operation.pathPaymentStrictReceive({
-      sendAsset: Asset.native(), sendMax: '10', destination: payer.publicKey(),
-      destAsset: token, destAmount: '1', path: [],
-    }), { classic: true });
+    await fundTestnetUsdc(chain, payer, [['payer', payer], ['recipient', recipient], ['treasury', treasury]]);
   }
   // Both private sends bind their message (circuit 5 for one input, 6 for two). With
   // `--verifiers` (tools/testnet.sh rehearse) all five verifiers are already deployed and

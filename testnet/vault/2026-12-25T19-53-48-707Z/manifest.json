@@ -1,0 +1,34 @@
+{
+  "network": "testnet",
+  "status": "complete",
+  "asset": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+  "symbol": "USDC",
+  "verifiers": {
+    "shield": "CBZ67WABQRT4Q3IWB5IZSZEMGR6B6YSSJQUU6KBH57TJCNZ3643NEJY2",
+    "transfer": "CBPAHRMLLEBKSPJKCUEW5YFXDOQLG7JS2W44A5XJMMOWCGQ673CUD57H",
+    "unshield": "CDNK6VMXBMSHQBRGDTZYNNCMZCZ4ISL2SQCYKTWQD2VAOKS6W6KMRK3A"
+  },
+  "combine": "CB372RLVT2TAOIYYGWWIRZLRQG357FBXOTDTDLSC7NSVNQO42Q7JHD2R",
+  "payroll": "CCZOURUDARZZGI4ZYQZ34TDJMP6Y3LJ4VJ5QCIXNQUOWAT7FPLVWTJUN",
+  "payer": "GDIP2FKZGPXJSUATJYZGNMMKBOVEMFSZR7C7RFNU5XNR2NF2RWLMYUYV",
+  "recipient": "GCW53OBHJW5BQNGIDRL6W7O7Q5COH7TAEQAVZYW7U7N5INJHGE4XZKGW",
+  "treasury": "GDL3BYI7J3QRUXJDXSMMUG74XGLRD3GVCE5EMK6C6VXONVSE3FPYXDO2",
+  "relayer": "GBPNKKIEZFQPWQRBXWBF4WIZF4K4OFTGX24IOQFYOCVX5HLZWAHP7ASL",
+  "keys": "Generated for this run, never persisted; do not deposit into this prototype.",
+  "vault": "CDOUX6UWKWMGLFJAFOUZG6RHEPJRRSGENFM24IY7LTDESWZBB7WCYWX6",
+  "code_hash": "d1b81172980e5400e3826e7b2edda689f4363e5f42eb6e76d905656c32e6ae96",
+  "deploy_ledger": 6440964,
+  "change_recovery": "decrypted, matched, cashed out and excluded on rescan",
+  "receive_finality": "payment secured into a payee-only note before cash out; a payment the payer took back reads spent",
+  "checks": [
+    "event tree equals on-chain root",
+    "encrypted recipient memo opens",
+    "payment open until secured",
+    "secured note only the recipient can spend",
+    "payment taken back by its payer reads spent",
+    "nullifiers spent",
+    "0.5% cash-out fee",
+    "recipient and treasury balances",
+    "vault emptied"
+  ]
+}

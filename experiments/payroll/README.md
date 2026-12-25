@@ -2,15 +2,16 @@
 
 Circuit 7 spends one note into up to 25 payments and the change, all in one asset. An unused
 slot is the word 0 and carries nothing. The vault's `prepare_many` and `settle_many` use it; the
-top-level README has what a live run measured.
+[reference](../../docs/reference.md#payroll-23-december-2026) has what a live run measured.
 
 ```sh
 # The circuit, its blob, the prover, the witness checks and the fixtures (about a minute)
 python3 run.py <gloam monorepo> <node_modules with circomlib 2.0.5>
 # The prover the apps use in the browser (circuits 1, 3, 5, 6 and 7)
 python3 browser.py <gloam monorepo>
-# A live payroll on testnet with throwaway keys (after `make mainnet` and tools/testnet.sh rehearse)
-cd ../../tools/client && node src/experiment-payroll.ts testnet <verifiers.json> [people]
+# A live payroll on testnet with throwaway keys. It needs none of the builds above: the prover,
+# the circuit and its witness generator are downloaded and checked against their SHA-256.
+make -C ../.. payroll-testnet
 # How far the check's cost moves from proof to proof
 PROOFS=<dir of proofs for fixtures/payroll.pub> cargo test --release -p gloam-pq-verifier --test wasm payroll_cost_spread -- --ignored --nocapture
 ```
