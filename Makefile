@@ -1,4 +1,4 @@
-.PHONY: payroll-testnet mainnet testnet-build rehearse-testnet build test costs vault-costs vault-fixtures client-test bench counts fees kernels poseidon testnet vault-testnet
+.PHONY: demo payroll-testnet exit-testnet mainnet testnet-build rehearse-testnet build test costs vault-costs vault-fixtures client-test bench counts fees kernels poseidon testnet vault-testnet
 
 # The mainnet vault and verifier from this commit, checked (no direct two-input send) and
 # recorded in deploy/mainnet/build.json with their hashes. Nothing is deployed.
@@ -69,3 +69,10 @@ vault-testnet: build
 # Pay 25 people with one proof on testnet: a fresh vault, throwaway keys, every line opened.
 payroll-testnet: build
 	cd tools/client && npm ci && node src/experiment-payroll.ts testnet
+
+# From a private balance to Arc testnet through Circle, and back: a fresh vault, throwaway keys.
+exit-testnet: build
+	cd tools/client && npm ci && node src/experiment-exit.ts testnet run
+
+# The whole demo: a private payment, a payroll for 25 people, and another network and back.
+demo: vault-testnet payroll-testnet exit-testnet

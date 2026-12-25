@@ -1,18 +1,32 @@
 # Gloam on Stellar
 
-Private payroll in USDC. One proof pays up to 25 people at once, and the public ledger shows
-only that a payroll ran and how many payments it had. It does not show who paid, who was paid
-or how much.
+Private USDC on Stellar. Hold a balance only you can see, pay a person or a whole team, let an AI
+agent pay, and move money in from and out to other networks. A private payment does not show who
+paid, who was paid or how much.
 
 Status: a working prototype on Stellar testnet. No outside review yet, and nothing on mainnet.
 MIT licensed.
 
+## What it does
+
+| | |
+| --- | --- |
+| **Hold** | Add USDC from any Stellar wallet, or bring it in from another network. It becomes a balance only your key can read and spend. |
+| **Pay** | Send to a private address, with a payment request, or with a claim link that works for someone who has no account yet. |
+| **Pay a team** | One proof pays up to 25 people in one transaction. Everyone is paid, or nobody is. Each person opens only their own line. |
+| **Cash out** | To any Stellar address that holds USDC, or to another network through Circle's CCTP. |
+| **Prove** | Show one person that you hold at least an amount, or that you made a payment, and nothing else. |
+| **Agents** | An SDK and an MCP server give an AI agent its own private balance, inside limits its owner sets. |
+
+Gloam's relay sends private payments and pays their network fee, so they cost a person no XLM and
+that person's public account appears in none of them. The proof fixes the amounts and the recipient,
+so the relay can send a payment as it was made or not at all.
+
 ## Who it is for
 
-A company, DAO or agency that pays people in stablecoins. On a public ledger every salary can
-be read by coworkers, competitors and anyone who knows one address. Here the team funds a
-private balance once, then pays everyone from it in one go. Each person opens their own line
-and nobody else's, and can cash out to any Stellar address that holds USDC.
+Anyone who gets paid or pays in stablecoins and does not want it all on a public record: a
+freelancer whose client can see every other client, a company whose salaries can be read by its own
+staff, an agent whose spending tells competitors what its owner is doing.
 
 ## How to run
 
@@ -23,51 +37,89 @@ wallet, no `.env` file.
 rustup target add wasm32v1-none
 git clone https://github.com/gloamlabs/gloam-stellar.git
 cd gloam-stellar
-make payroll-testnet
+make demo
 ```
 
-That one command builds the contracts, makes throwaway testnet accounts, buys 1 testnet USDC,
-deploys a new vault and pays 25 people with one real proof. The build takes a few minutes the
-first time. The payroll itself takes about 25 seconds. It ends like this:
+That one command builds the contracts, makes throwaway testnet accounts, buys testnet USDC and
+runs three things for real, one after the other:
 
-```
-25 people paid at once: https://stellar.expert/explorer/testnet/tx/20790739…
-The ledger has 25 payments and no name or amount. Each person opened only their own line:
-  person 1: 0.03 USDC
-  person 2: 0.0301 USDC
-  person 3: 0.0302 USDC
-Person 25 cashed out 0.0324 USDC, less the 0.5% fee: https://stellar.expert/explorer/testnet/tx/87baa328…
-```
+1. **A private payment.** Deposit 1 USDC, send 0.6 privately, the recipient reads and secures it, everyone cashes
+   out, and the vault ends empty.
+2. **A payroll.** One proof pays 25 people. Each opens only their own line, and one cashes out.
+3. **Another network.** A private balance is cashed out to Arc testnet through Circle, and USDC comes back.
 
-These are real transactions and nothing is mocked. A failure at any step stops the run with an
-error. If the testnet USDC market is empty, run the same payroll in XLM with
-`node tools/client/src/experiment-payroll.ts testnet xlm`.
+It takes about seven minutes the first time. These are real transactions and nothing is mocked. A
+failure at any step stops the run with an error.
 
 | Command | What it does |
 | --- | --- |
-| `make payroll-testnet` | The payroll above |
-| `make vault-testnet` | One private payment in USDC: deposit, send, take back, cash out, about 3 minutes |
-| `make test` | All contract and verifier tests on real proofs |
+| `make demo` | All three |
+| `make vault-testnet` | Only the private payment |
+| `make payroll-testnet` | Only the payroll |
+| `make exit-testnet` | Only the round trip to another network |
+| `make test` | All contract and verifier tests, on real proofs |
 | `make client-test` | The client's tests |
 
-`node tools/client/src/experiment-payroll.ts testnet usdc 5` pays 5 people instead of 25.
+If the testnet USDC market is empty, the first two also run in XLM:
+`node tools/client/src/cli.ts testnet xlm` and `node tools/client/src/experiment-payroll.ts testnet xlm`.
+
+### The app, links, proofs and agents
+
+The app, the relay, the SDK and the MCP server are in [gloamlabs/gloam](https://github.com/gloamlabs/gloam).
+Its Stellar parts have their own live testnet runs, also with throwaway keys. You need pnpm 10 as well.
+
+```sh
+git clone https://github.com/gloamlabs/gloam.git
+cd gloam
+pnpm install --frozen-lockfile
+cd app
+t() { ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json "scripts/$1.mts" testnet; }
+t stellar-claim-testnet      # claim links: paid, claimed, raced for, taken back
+t stellar-agent-testnet      # an AI agent on the MCP server, stopped by its limits
+t stellar-relay-testnet      # an account from a wallet's signature, and the relay
+t selftest-stellar-requests  # payment requests, offline
+t selftest-stellar-prove     # proofs of funds and of payment, offline
+```
+
+Each live run takes two to four minutes. They share the app's testnet vault, so run them one at a time.
 
 ## See it on testnet
 
-From the run of 25 December 2026 ([manifest](experiments/payroll/testnet/2026-12-25T19-53-48-462Z/manifest.json),
-[every transaction with its cost](experiments/payroll/testnet/2026-12-25T19-53-48-462Z/summary.json)):
+From the runs of 25 December 2026. Each folder has every transaction with its cost:
+[private payment](testnet/vault/2026-12-25T20-09-10-159Z/summary.json), [payroll](experiments/payroll/testnet/2026-12-25T20-12-12-691Z/summary.json), [another network](experiments/exit/testnet/2026-12-25T20-29-19-258Z/summary.json).
 
 | What | Where |
 | --- | --- |
-| Vault | [`CDRRW76U7FWVCEEB53UU5S32LCEU3QDQINVDBQDL3C2DPMQFILBEY2GP`](https://stellar.expert/explorer/testnet/contract/CDRRW76U7FWVCEEB53UU5S32LCEU3QDQINVDBQDL3C2DPMQFILBEY2GP) |
-| Payroll verifier | [`CCZOURUDARZZGI4ZYQZ34TDJMP6Y3LJ4VJ5QCIXNQUOWAT7FPLVWTJUN`](https://stellar.expert/explorer/testnet/contract/CCZOURUDARZZGI4ZYQZ34TDJMP6Y3LJ4VJ5QCIXNQUOWAT7FPLVWTJUN) |
-| The proof is checked | [`d58186a37ca8fb77a22762dc1ba0b04e3507d281a4cf6d25839c29fc96333c8f`](https://stellar.expert/explorer/testnet/tx/d58186a37ca8fb77a22762dc1ba0b04e3507d281a4cf6d25839c29fc96333c8f) |
-| 25 people are paid | [`20790739e36d97af2fc432bf3929fd1febdc64ffcda88f92834b9c0fc15c47b0`](https://stellar.expert/explorer/testnet/tx/20790739e36d97af2fc432bf3929fd1febdc64ffcda88f92834b9c0fc15c47b0) |
-| One person cashes out | [`87baa328232f2ff92bb7af2cec9549520246377ab309a6b75edccf6d2845c9f6`](https://stellar.expert/explorer/testnet/tx/87baa328232f2ff92bb7af2cec9549520246377ab309a6b75edccf6d2845c9f6) |
+| **Private payment**, vault | [`CCIRAZT6S4QAKZJTXFM362DB7FLREYMEY5WWOJQYSQHEOOBOCB7QPHIK`](https://stellar.expert/explorer/testnet/contract/CCIRAZT6S4QAKZJTXFM362DB7FLREYMEY5WWOJQYSQHEOOBOCB7QPHIK) |
+| Someone is paid privately | [`0607c8e04c8f…`](https://stellar.expert/explorer/testnet/tx/0607c8e04c8f8c996937794bca3dc0cd4a38789213d90f7a4990e599b07e5efd) |
+| They secure it, then cash out | [`66d448f50886…`](https://stellar.expert/explorer/testnet/tx/66d448f508865cc8119f2fa1694040234d51b5b544bf7a81b142864ac1e973cf), [`b1019607bab9…`](https://stellar.expert/explorer/testnet/tx/b1019607bab99c9ff6589a1a0bba5e371741e57d5ab2c64f065f7a4a2c49caba) |
+| **Payroll**, vault | [`CBRZN5BQZKVUSIHLCO2JNINZIMHHGVIUOK6UTEFETNVWMQ226EAAXS4J`](https://stellar.expert/explorer/testnet/contract/CBRZN5BQZKVUSIHLCO2JNINZIMHHGVIUOK6UTEFETNVWMQ226EAAXS4J) |
+| The proof is checked, then 25 people are paid | [`5d29e01b7d4c…`](https://stellar.expert/explorer/testnet/tx/5d29e01b7d4c97303a60991a9a9c84777e69a91adefe7e9ba3e76bf0334ef500), [`ff95e66171db…`](https://stellar.expert/explorer/testnet/tx/ff95e66171dbe2bf4ad866217479de4be9e345413838c56ae16657cf9cf4168f) |
+| One of them cashes out | [`5595d017865a…`](https://stellar.expert/explorer/testnet/tx/5595d017865af358e2ab452d6f3ac800f56a8e287ce31f7775c2fd48ce7de6f5) |
+| **Another network**, vault | [`CDXAHSO3YTMQB7ZM2QHG4AIGG4YDQ5EHU2C25VLQL5NLMTU4YDBTJC6Z`](https://stellar.expert/explorer/testnet/contract/CDXAHSO3YTMQB7ZM2QHG4AIGG4YDQ5EHU2C25VLQL5NLMTU4YDBTJC6Z) |
+| Cashed out of the vault, then burned towards Arc | [`84dfd2d04fdd…`](https://stellar.expert/explorer/testnet/tx/84dfd2d04fdd4896420b91babd4832bd4e5b5c4d879d55591f671a162f038268), [`d9eb18a40b41…`](https://stellar.expert/explorer/testnet/tx/d9eb18a40b41a8a83d1275bf3e659069ec401990cd497e9da980e8c2854ba6cd) |
+| Arrived on Arc testnet | [`0x525249d370…`](https://testnet.arcscan.app/tx/0x525249d370d6dbb9fac08435fad996265b2d74b825b805ab2f4fc9de73593f29) |
+| USDC back on Stellar | [`dd84f59e2ecb…`](https://stellar.expert/explorer/testnet/tx/dd84f59e2ecb96bf555afb8e8acf64b70b9df70c1db3cc928df58a3eed4c4cc9) |
+| **Claim link**, claimed | [`d4bdbe6546d9…`](https://stellar.expert/explorer/testnet/tx/d4bdbe6546d9db58ee1b4ce8d12fe2ddedf668d8f005ede36afef85afc597c77) |
+| **AI agent** pays a team, then one person | [`74ab150f3a4e…`](https://stellar.expert/explorer/testnet/tx/74ab150f3a4ef9ee52c94485518a7a39478345f7e63183be317f770ffe6d9f5e), [`42d6a8eb8e80…`](https://stellar.expert/explorer/testnet/tx/42d6a8eb8e80762fef67336e76b4eb79cc2a7a62f733fec23875ea59ba95141d) |
 
 Those vaults are test records. Do not send money to them.
 
-## How a payroll works
+## How it works
+
+Money in the vault is held as notes. A note is a sealed amount that only its owner's key can spend, and the
+vault keeps only its fingerprint. To pay, the sender's own machine makes a proof that says: I own a note in this
+vault, it has not been spent, and it splits into these new notes with nothing made or lost. The vault
+checks the proof, marks the old note spent and adds the new ones. It never learns whose they are.
+
+The proofs are post-quantum: hash-based, with no trusted setup. The vault checks each one in full inside
+a Soroban contract. The payment messages use ML-KEM-768 together with P-256.
+
+The vault has no admin withdrawal, no code upgrade and no way to swap a verifier. The owner can
+list assets and change limits and fees (at most 1%), after a three-day wait for anything that
+loosens them.
+
+### A payroll, step by step
 
 1. **Fund.** The team deposits USDC into the vault. The deposit is public. The balance it
    becomes is a note only the team can spend.
@@ -81,46 +133,41 @@ Those vaults are test records. Do not send money to them.
    records, so they do not depend on a Gloam server.
 6. **Cash out.** To any Stellar address that holds USDC, or to another chain through Circle's CCTP.
 
-The proofs are post-quantum: hash-based, with no trusted setup. The vault checks them inside a
-Soroban contract, and a 25-person payroll fits the network's 400M instruction limit with about 5%
-to spare. (The network asks a transaction to declare more than it will use, so the records show close to 400M.) The payment messages use ML-KEM-768 together with P-256.
-
-The vault has no admin withdrawal, no code upgrade and no way to swap a verifier. The owner can
-list assets and change limits and fees (at most 1%), after a three-day wait for anything that
-loosens them.
+A 25-person payroll fits the network's 400M instruction limit with about 5% to spare. (The network asks a
+transaction to declare more than it will use, so the records show close to 400M.)
 
 ## What is new here, and what is not
 
-Everything in this repository was built since 14 December 2026, the day submissions opened. The
-commit history shows it.
+Everything in this repository, and every Stellar part of the main one, was built since 14 December 2026, the
+day submissions opened. The commit history of both shows it.
 
 - The proof verifier rewritten in Rust to fit Soroban's limits (a first straight port used
   820M instructions for a deposit; it now uses about 190M).
 - The vault contract, with proofs sent in parts.
-- The payroll circuit and its one-transaction settlement.
-- A payment circuit that ties the encrypted message to the proof.
-- Cash outs to other chains, through an address that can only burn USDC to one destination.
+- The private payment circuit that ties the encrypted message to the proof, the two-note payment, and the payroll.
+- Cash outs to other networks, through an address that can only burn USDC to one destination.
 - A deploy kit with a read-only check and a storage keeper.
+- In the main repository: private accounts that come back when you sign in, the relay, the app's Stellar
+  screens, claim links, requests, proofs, payroll, CCTP in and out, the SDK's Stellar module and the MCP
+  server's Stellar tools.
 
 Gloam existed before the event on other chains. The proof system, the prover, the deposit and cash out
-circuits and the SDK's message format come from [gloamlabs/gloam](https://github.com/gloamlabs/gloam)
-(MIT) and are not claimed as new work.
+circuits, the encrypted message format and the app around them come from there and are not claimed as
+new work.
 
 ## What is not done
 
 - **No outside review.** We reviewed it ourselves and fixed what we found. Do not put real money in it.
 - **No mainnet deployment.** The deploy kit is ready and has been rehearsed on testnet.
-- **The app is not public.** The payroll screen for Stellar is
-  [in the main repository](https://github.com/gloamlabs/gloam/blob/main/app/src/components/app/StellarPayrollView.tsx)
-  and is switched off on gloam.trade until mainnet. This repository runs from the command line.
-- **Deposits and cash outs are public**, with their amounts and addresses. A payroll shows its
-  time and its number of payments. Someone who deposits and cashes out the same odd amount can be
-  matched.
-- **A payment is final once the person secures it or cashes it out.** Until then the payer,
-  who made the note, could still spend it. Securing moves it to a note the payer never knew. The client
-  does this for single payments, and the payroll demo cashes out directly.
-- **Stellar's own transaction signatures are not post-quantum.** Our claim covers the proofs only.
-- **One heavy proof fills most of a ledger**, so the vault does about one payroll or private send
+- **The app's Stellar screens are not public.** They are merged and switched off on gloam.trade until
+  mainnet, so there is no live link to click. The runs above use the same code.
+- **Deposits and cash outs are public**, with their amounts and addresses. Someone who deposits and cashes out the
+  same odd amount can be matched. A payroll shows its time and its number of payments.
+- **A payment is final once the person secures it or cashes it out.** Until then the payer, who made the
+  note, could still spend it. Securing moves it to a note the payer never knew.
+- **Not everything is post-quantum.** The payments are. Stellar's own transaction signatures are not, and the
+  shareable proofs of funds and of payment still use an older proof system (Groth16).
+- **One heavy proof fills most of a ledger**, so the vault does about one private payment or payroll
   every five seconds.
 
 ## Find your way around
