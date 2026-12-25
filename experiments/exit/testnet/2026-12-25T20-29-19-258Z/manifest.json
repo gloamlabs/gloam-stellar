@@ -1,0 +1,60 @@
+{
+  "network": "testnet",
+  "status": "complete",
+  "factory": "CCGRLPU6JECATQFINSIZZVKLXA672HYCGDQUWD2ET5H46EAZSYVLCZXN",
+  "keys": "Made for this run, held in memory only.",
+  "arc_recipient": "0x3e6A3aB47eA6A8E0EAB85Cf6703ba9FD5e14A856",
+  "forward_fee_quote": {
+    "finalityThreshold": 2000,
+    "minimumFee": 0,
+    "forwardFee": {
+      "low": 33560,
+      "med": 37920,
+      "high": 48819
+    }
+  },
+  "exit": "CACPZHBGG4EIZ2PCMMYWJZASFNR62GBCTKJ4H2DOM56GNQIV6G2RUHYM",
+  "vault": "CDXAHSO3YTMQB7ZM2QHG4AIGG4YDQ5EHU2C25VLQL5NLMTU4YDBTJC6Z",
+  "vault_code_hash": "d1b81172980e5400e3826e7b2edda689f4363e5f42eb6e76d905656c32e6ae96",
+  "unshield_proof_seconds": 0,
+  "out": {
+    "burn_tx": "d9eb18a40b41a8a83d1275bf3e659069ec401990cd497e9da980e8c2854ba6cd",
+    "amount": "3000000",
+    "max_fee": "48819",
+    "arrived": "2951181",
+    "circle_took": "48819",
+    "seconds_to_attestation": 14,
+    "seconds_to_arrival": 16,
+    "forward_state": "COMPLETE",
+    "mint_tx": "0x525249d370d6dbb9fac08435fad996265b2d74b825b805ab2f4fc9de73593f29",
+    "iris_fields": [
+      "attestation",
+      "message",
+      "eventNonce",
+      "cctpVersion",
+      "status",
+      "decodedMessage",
+      "delayReason",
+      "forwardState",
+      "forwardTxHash",
+      "destinationMintTxHash"
+    ]
+  },
+  "late": {
+    "burn_tx": "e993cb296fd2610865f9a4a1a0969fbb42fe27435c6ddd7bb42643b4265d4696",
+    "amount": "1500000",
+    "left_at_exit": 7,
+    "arrived": "1451181"
+  },
+  "in": {
+    "burn_tx": "0x4c8fde721eb3e2083de8132784bb04f524e93e94873dd458520f4daca7535d03",
+    "amount": "2000001",
+    "fee": "0",
+    "arrived_7_decimals": "20000010",
+    "recipient": "GBNSFFTG2BBXL7645XMSCGKHPX645MD4RPIKRZLECKY2ZZ3JRMR7EO3R",
+    "seconds_to_attestation": 9,
+    "seconds_to_arrival": 22,
+    "without_trustline": "HostError: Error(Contract, #13)",
+    "used_twice": "HostError: Error(Contract, #6908)"
+  }
+}

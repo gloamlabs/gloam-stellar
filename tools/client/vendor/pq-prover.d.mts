@@ -1,8 +1,8 @@
 // Vendored from the Gloam monorepo, packages/pq-prover/js/index.d.ts (MIT), with the Stellar
-// circuits (transfer_memo, id 5; transfer2, id 6) added to PqCircuit.
+// circuits (transfer_memo, id 5; transfer2, id 6; payroll, id 7) added to PqCircuit.
 
 /** Gloam hash-based proofs (gloam-pq v1). See ../DESIGN.md. */
-export type PqCircuit = "shield" | "transfer" | "unshield" | "transfer_memo" | "transfer2";
+export type PqCircuit = "shield" | "transfer" | "unshield" | "transfer_memo" | "transfer2" | "payroll";
 
 /** BN254 scalar field modulus. Every public input and field element in a proof is below it. */
 export declare const FIELD_MODULUS: bigint;

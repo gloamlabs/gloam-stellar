@@ -31,6 +31,13 @@ export const ARTIFACTS: { prover: Pinned; blob: Record<Circuit, Pinned>; witness
   },
 };
 
+/** The payroll (circuit 7), and the prover the web app uses for it, which also makes the proofs above. */
+export const PAYROLL_ARTIFACTS: { prover: Pinned; blob: Pinned; witness: Pinned } = {
+  prover: { file: "pq/stellar-payroll-prover.wasm", sha256: "be995aa775792f8ee96aed3ba299f716443190aa08bd8c8ff8f81acbc1344b21" },
+  blob: { file: "pq/stellar_payroll.pqc", sha256: "67848a326ac33333c01d15e270fd7e51612b6dad5565568e755ae308757d05fd" },
+  witness: { file: "stellar_payroll.wasm", sha256: "a2c6b54d7b3dc4c00533b931488f56b80573f9000646f570ceab6557649c61bf" },
+};
+
 export const ARTIFACTS_URL = "https://www.gloam.trade/circuits";
 
 export type ProverFiles = { prover: Uint8Array; blob: Record<Circuit, Uint8Array>; witness: Record<Circuit, Uint8Array> };
@@ -69,15 +76,26 @@ async function one(p: Pinned, opts: { cacheDir: string; localDir?: string; bundl
   return bytes;
 }
 
-export async function loadProverFiles(
-  opts: { cacheDir?: string; localDir?: string; bundledDir?: string; baseUrl?: string } = {}
-): Promise<ProverFiles> {
-  const o = {
-    cacheDir: opts.cacheDir ?? DEFAULT_CACHE,
-    localDir: opts.localDir ?? process.env.GLOAM_ARTIFACTS_DIR,
-    bundledDir: opts.bundledDir ?? BUNDLED,
-    baseUrl: opts.baseUrl ?? ARTIFACTS_URL,
+type Sources = { cacheDir?: string; localDir?: string; bundledDir?: string; baseUrl?: string };
+
+const sources = (opts: Sources) => ({
+  cacheDir: opts.cacheDir ?? DEFAULT_CACHE,
+  localDir: opts.localDir ?? process.env.GLOAM_ARTIFACTS_DIR,
+  bundledDir: opts.bundledDir ?? BUNDLED,
+  baseUrl: opts.baseUrl ?? ARTIFACTS_URL,
+});
+
+export async function loadPayrollFiles(opts: Sources = {}): Promise<{ prover: Uint8Array; blob: Uint8Array; witness: Uint8Array }> {
+  const o = sources(opts);
+  return {
+    prover: await one(PAYROLL_ARTIFACTS.prover, o),
+    blob: await one(PAYROLL_ARTIFACTS.blob, o),
+    witness: await one(PAYROLL_ARTIFACTS.witness, o),
   };
+}
+
+export async function loadProverFiles(opts: Sources = {}): Promise<ProverFiles> {
+  const o = sources(opts);
   const prover = await one(ARTIFACTS.prover, o);
   const blob = {} as Record<Circuit, Uint8Array>;
   const witness = {} as Record<Circuit, Uint8Array>;

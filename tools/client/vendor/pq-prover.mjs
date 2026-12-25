@@ -1,14 +1,15 @@
 // Vendored from the Gloam monorepo, packages/pq-prover/js/index.mjs (MIT): the JS side of the
 // post-quantum prover, which calls the prover compiled to wasm (plain C ABI). One change: the
-// Stellar circuits' ids and public input counts (transfer_memo 5, transfer2 6) are added below.
+// Stellar circuits' ids and public input counts (transfer_memo 5, transfer2 6,
+// payroll 7) are added below.
 
 // Gloam hash-based proofs (gloam-pq v1) in the browser and Node. See ../DESIGN.md.
 // The prover and verifier are the Rust crate compiled to wasm32 (pq_prover.wasm, plain C ABI,
 // no imports). Circom witnesses come from the circuit's own witness generator wasm.
 
 export const FIELD_MODULUS = 21888242871839275222246405745257275088548364400416034343698204186575808495617n;
-export const CIRCUIT_IDS = Object.freeze({ shield: 1, transfer: 2, unshield: 3, transfer_memo: 5, transfer2: 6 });
-const NUM_PUBLIC = Object.freeze({ shield: 3, transfer: 4, unshield: 5, transfer_memo: 5, transfer2: 6 });
+export const CIRCUIT_IDS = Object.freeze({ shield: 1, transfer: 2, unshield: 3, transfer_memo: 5, transfer2: 6, payroll: 7 });
+const NUM_PUBLIC = Object.freeze({ shield: 3, transfer: 4, unshield: 5, transfer_memo: 5, transfer2: 6, payroll: 29 });
 
 let ex = null;
 let initP = null;

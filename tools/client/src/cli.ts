@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { Asset, Keypair, Operation, scValToNative } from "@stellar/stellar-sdk";
+import { Asset, Keypair, scValToNative } from "@stellar/stellar-sdk";
 import { generateReceiveKey } from "@gloamtrade/sdk";
 import { loadProverFiles } from "./artifacts.ts";
 import { Prover } from "./prover.ts";
@@ -12,6 +12,7 @@ import { makeNote } from "./note.ts";
 import { sealPayment } from "./memo.ts";
 import { receivedPayments, securePayment } from "./secure.ts";
 import { Chain, TESTNET } from "./stellar.ts";
+import { fundTestnetUsdc, TESTNET_USDC } from "./testnetUsdc.ts";
 import { Vault, addr, constructorArgs } from "./vault.ts";
 
 const args = process.argv.slice(2);
@@ -46,8 +47,7 @@ const verifiers = { shield: source.shield as string, transfer: source.transfer a
 const combine = source.combine as string;
 const payroll = source.payroll as string;
 for (const id of [...Object.values(verifiers), combine, payroll]) assert.match(id, /^C[A-Z2-7]{55}$/, "verifier contract IDs");
-// Circle's documented Stellar testnet issuer; never a configurable mainnet asset.
-const token = symbol === "USDC" ? new Asset("USDC", "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5") : Asset.native();
+const token = symbol === "USDC" ? TESTNET_USDC : Asset.native();
 const asset = token.contractId(TESTNET.passphrase);
 const manifest: Record<string, unknown> = {
   network: "testnet", status: "running", asset, symbol, verifiers, combine, payroll,
@@ -64,17 +64,7 @@ chain.onRecord = async (r) => {
 };
 try {
   for (const k of [payer, recipient, treasury, relayer]) await chain.fund(k.publicKey());
-  if (symbol === "USDC") {
-    for (const [name, k] of [["payer", payer], ["recipient", recipient], ["treasury", treasury]] as const) {
-      await chain.send(`trustline-${name}`, k, Operation.changeTrust({ asset: token, limit: "10" }), { classic: true });
-    }
-    // Buy 1 canonical testnet USDC using at most 10 Friendbot XLM on the testnet DEX.
-    // An empty market fails rather than substituting a locally issued imitation.
-    await chain.send("fund-testnet-usdc", payer, Operation.pathPaymentStrictReceive({
-      sendAsset: Asset.native(), sendMax: "10", destination: payer.publicKey(),
-      destAsset: token, destAmount: "1", path: [],
-    }), { classic: true });
-  }
+  if (symbol === "USDC") await fundTestnetUsdc(chain, payer, [["payer", payer], ["recipient", recipient], ["treasury", treasury]]);
   const wasm = await readFile(`${root}target/wasm32v1-none/release/gloam_vault.wasm`);
   const code = await chain.upload("upload-vault", payer, wasm);
   // A rehearsal names the build it must deploy (tools/rehearse-testnet.sh).

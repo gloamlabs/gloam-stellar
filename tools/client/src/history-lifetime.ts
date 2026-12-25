@@ -49,7 +49,8 @@ do {
     throw Error("Invalid history");
   records.push(...entries);
   if (count === -1) count = total;
-  if (count !== total || entries.length !== Math.min(8, total - scanned) || next.length !== 32)
+  // A page is up to 8 records, and fewer when one is a payroll (the vault's `history`).
+  if (count !== total || entries.length > Math.min(8, total - scanned) || (!entries.length && scanned < total) || next.length !== 32)
     throw Error("History changed or incomplete. Run the inventory again.");
   scanned += entries.length;
   cursor = Buffer.from(next);

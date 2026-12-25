@@ -1,9 +1,12 @@
 // Testnet: private vault balance -> another chain, and back, over Circle's CCTP.
 //
 //   node src/experiment-exit.ts testnet deploy   a factory for the app (experiments/exit/app-testnet.json)
-//   node src/experiment-exit.ts testnet run      the round trip through it and the app's testnet vault
+//   node src/experiment-exit.ts testnet run      the round trip through it, from a fresh vault     (or: make exit-testnet)
 //
-// Out: a note in the app's testnet vault is cashed out to an exit address, `send` burns it to Arc
+// Needs the vault's build (`make build`). The vault is new on every run, with the app testnet vault's
+// verifiers: testnet nodes keep a week of events, so an older vault's history can't be read back.
+//
+// Out: a note in that vault is cashed out to an exit address, `send` burns it to Arc
 // testnet, and Circle's forwarder mints it there. Arc pays gas in USDC, so that also funds a new
 // Arc key. In: that key burns on Arc to Circle's CctpForwarder, which pays a new Stellar account.
 //
@@ -19,7 +22,7 @@ import { evmWord, exitAddress, exitArgs, FORWARD_HOOK, readBurnMessage, toStella
 import { makeNote } from "./note.ts";
 import { Prover } from "./prover.ts";
 import { Chain, TESTNET } from "./stellar.ts";
-import { Vault, addr, bytes, i128, sha256Hex } from "./vault.ts";
+import { Vault, addr, bytes, constructorArgs, i128, sha256Hex } from "./vault.ts";
 
 const [net, mode] = process.argv.slice(2);
 if (net !== "testnet" || !["deploy", "run"].includes(mode ?? "") || process.argv.length !== 4) {
@@ -98,11 +101,11 @@ if (mode === "deploy") {
 }
 
 const app = JSON.parse(await readFile(`${root}experiments/two-input/app-testnet.json`, "utf8"));
-const deployed = JSON.parse(await readFile(pin, "utf8"));
-const factory = (deployed.exit?.factory ?? deployed.factory) as string;
+const pinned = JSON.parse(await readFile(pin, "utf8"));
+const factory = (pinned.exit?.factory ?? pinned.factory) as string;
 const out = `${root}experiments/exit/testnet/${new Date().toISOString().replace(/[:.]/g, "-")}`;
 await mkdir(out, { recursive: true });
-const result: Record<string, unknown> = { network: "testnet", status: "running", vault: app.contract, factory, keys: "Made for this run, held in memory only." };
+const result: Record<string, unknown> = { network: "testnet", status: "running", factory, keys: "Made for this run, held in memory only." };
 const evm: Record<string, unknown>[] = [];
 const save = async () => {
   await writeFile(`${out}/summary.json`, JSON.stringify({ stellar: chain.records, arc: evm }, null, 2) + "\n");
@@ -140,7 +143,15 @@ try {
   assert.equal(scValToNative(await chain.read(payer.publicKey(), factory, "address", exitArgs(terms))), exit, "The address computed here is the factory's");
   result.exit = exit;
 
-  const vault = new Vault(chain, app.contract, app.ledger);
+  const code = await chain.upload("upload-vault", payer, await readFile(`${root}target/wasm32v1-none/release/gloam_vault.wasm`));
+  // A rehearsal names the build it must deploy (tools/rehearse-testnet.sh).
+  if (process.env.GLOAM_EXPECT_VAULT_SHA) assert.equal(code.toString("hex"), process.env.GLOAM_EXPECT_VAULT_SHA, "vault build");
+  const deployed = await chain.create("deploy-vault", payer, code, [
+    ...constructorArgs(payer.publicKey(), app.verifiers, 0, payer.publicKey(), [{ asset: CIRCLE.usdc, perDeposit: 100_000_000n, total: 1_000_000_000n }]),
+    addr(app.combine), addr(app.payroll),
+  ]);
+  Object.assign(result, { vault: deployed.id, vault_code_hash: code.toString("hex") });
+  const vault = new Vault(chain, deployed.id, deployed.record.ledger);
   const prover = new Prover(await loadProverFiles());
   const note = makeNote(30_000_000n, CIRCLE.usdc);
   await vault.shield("shield", payer, CIRCLE.usdc, note.amount, await prover.shield(note));

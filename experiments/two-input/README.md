@@ -148,7 +148,7 @@ The exact blob-versus-R1CS check is mandatory for either layout.
 `vault.py` used to copy the default vault into the ignored experiment workspace and add
 the separately pinned verifier and `prepare2`, `settle2` entry points (and
 `transfer2` unless `--mainnet`). Since 19 December that code is `contracts/gloam-vault`
-itself (see the top README, "Mainnet build"); `vault.py` now builds it and runs these
+itself (see [the reference](../../docs/reference.md#mainnet-build-19-december-2026)); `vault.py` now builds it and runs these
 tests. It keeps the existing one-input path, which
 uses the memo-bound transfer (circuit 5, `fixtures/transfer_memo.pqc`). Its host tests explicitly seed a synthetic starting tree; the
 network CLI instead makes real token deposits. Neither script edits the default
@@ -168,7 +168,7 @@ own checks/tree writes, storage limits and live network simulation must also fit
 
 ## Testnet app deployment
 
-`previous-testnet.json` pins the 17 December app vault, deployed at ledger 6300168, now withdrawal only in the app. `december-testnet.json` pins the one of 19 to 23 December, and `app-testnet.json` the current one (the mainnet build with payroll, see the top README).
+`previous-testnet.json` pins the 17 December app vault, deployed at ledger 6300168, now withdrawal only in the app. `december-testnet.json` pins the one of 19 to 23 December, and `app-testnet.json` the current one (the mainnet build with payroll, see [the reference](../../docs/reference.md#payroll-23-december-2026)).
 Only this build writes a persistent history alongside successful deposits,
 payments (one or two inputs) and withdrawals. It retains the existing public
 event fields, including the encrypted memo. No private opening is recorded.
