@@ -52,25 +52,42 @@ below passed (testnet/deploy-kit/2026-12-23-payroll, vault `CAR6AIPT…`).
 
 ### The owner account
 
-The vault's owner is fixed at the deploy, so a mistyped or lost second key could never be put
-right. `tools/owner.sh` opens the account and makes both keys sign one harmless transaction (it
-names the site on the account) before the vault is given it. Keep the second key somewhere else,
-on another device or a hardware wallet: the script only needs its address.
+The vault's owner is fixed at the deploy, so a mistyped or lost key could never be put right in the
+vault. The owner is an account with three keys, and any two of them act for it. `tools/owner.sh`
+opens it, and every key signs a harmless transaction (it names the site on the account) before the
+vault is given it. Keep the second key and the spare somewhere else, on another device or a hardware
+wallet: the script only needs their addresses.
+
+A key made with `--secure-store` lives in the computer's own keychain, has no recovery phrase and
+cannot be copied out. That is why there is a spare: if that computer is lost, the other two still act
+for the owner, and can put a new key in its place. Payments, cash outs and fee collection never need
+the owner.
 
 ```sh
 export GLOAM_MAINNET_RPC=<rpc>
 stellar keys generate gloam-owner --secure-store
-tools/owner.sh mainnet create <payer> gloam-owner <second key's G address>  # 5 XLM, from the payer
+tools/owner.sh mainnet create <payer> gloam-owner <second key's G address> <spare key's G address>  # 5 XLM, from the payer
 tools/owner.sh mainnet prove gloam-owner   # then sign with the second key in Stellar Lab, and submit
+tools/owner.sh mainnet prove gloam-owner   # once more, with the spare
 tools/owner.sh mainnet check <owner's G address>
 ```
 
 `create` can be run again if it stops. `tools/owner.sh testnet` does the same with throwaway keys,
-where `prove` also takes the second key as an identity.
+where `prove` also takes the other key as an identity.
 
-On 25 December it ran whole on testnet with an owner made this way and USDC without a limit, and
-every check below passed (vault `CDNNCRCJ…`). One deploy step was refused for its sequence number,
-because another transaction of the payer had gone out in between, and the script sent it again.
+In an emergency, two keys stop deposits of an asset at once. Payments and cash outs go on, and
+opening deposits again takes three days in public:
+
+```sh
+tools/owner.sh mainnet close gloam-owner <vault> <asset>   # then sign with another key in Stellar Lab
+```
+
+On testnet, 25 and 26 December: the deploy ran whole twice with a two-key owner and USDC without a
+limit, the second time paid by a key in the keychain, and every check below passed (vaults
+`CDNNCRCJ…` and `CBS5ENLX…`). A three-key owner was made and proven, a key that is not its own was
+refused, the second key and the spare put a new key in the first one's place without it, and `close`
+shut deposits on the first of those vaults. In the first run one step was refused for its sequence number, because
+another transaction of the payer had gone out in between, and the script sent it again.
 
 After a deploy:
 
