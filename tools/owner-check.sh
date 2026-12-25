@@ -1,0 +1,47 @@
+# Sourced by tools/deploy.sh and tools/owner.sh. Read-only, from Horizon.
+
+# owner_rule <G address> <horizon>: nobody holding one key can act as the owner or become it. Two or
+# more signers, each below the medium threshold (what Soroban checks for an account's authorization)
+# and below the high one (what changing the signers takes), and together able to reach both, so the
+# owner can still sign.
+owner_rule() {
+  curl -sf "$2/accounts/$1" | python3 -c '
+import json, sys
+try:
+    a = json.load(sys.stdin)
+except ValueError:
+    sys.exit("owner: the account was not found")
+t = a["thresholds"]
+med, high = t["med_threshold"], t["high_threshold"]
+signers = [s for s in a["signers"] if s["weight"] > 0]
+top = max((s["weight"] for s in signers), default=0)
+total = sum(s["weight"] for s in signers)
+print(f"owner: {len(signers)} signers, weights {total} in all (largest {top}), thresholds medium {med} high {high}", file=sys.stderr)
+if total < max(med, high):
+    sys.exit("owner: its signers together cannot reach its thresholds, so it could never sign")
+if med <= top or high <= top:
+    sys.exit("owner: one of its keys alone reaches a threshold (medium: act as the owner, high: change its signers)")
+sys.exit(0 if len(signers) >= 2 else 1)'
+}
+
+# owner_proved <G address> <horizon>: the keys it has now have signed a transaction of its own
+# together, so none of them is mistyped or lost.
+owner_proved() {
+  local account
+  account=$(curl -sf "$2/accounts/$1") || { echo "owner: the account was not found" >&2; return 1; }
+  curl -sf "$2/accounts/$1/transactions?order=desc&limit=200" | ACCOUNT="$account" python3 -c '
+import base64, json, os, sys
+a = json.loads(os.environ["ACCOUNT"])
+# A signature names its key by the last 4 of its 32 bytes.
+weight = {base64.b32decode(s["key"])[29:33]: s["weight"] for s in a["signers"] if s["type"] == "ed25519_public_key"}
+need = max(a["thresholds"]["med_threshold"], 1)
+for tx in json.load(sys.stdin)["_embedded"]["records"]:
+    n = len(tx["signatures"])
+    if not tx["successful"] or tx["source_account"] != a["id"] or n < 2:
+        continue
+    tail = base64.b64decode(tx["envelope_xdr"])[-72 * n:]  # each: 4 bytes of key, 4 of length, 64 of signature
+    if sum(weight.get(k, 0) for k in {tail[72 * i:72 * i + 4] for i in range(n)}) >= need:
+        print("owner: its keys signed together in " + tx["hash"], file=sys.stderr)
+        sys.exit(0)
+sys.exit("owner: its keys have not signed anything together yet (tools/owner.sh prove)")'
+}

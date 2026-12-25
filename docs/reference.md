@@ -21,7 +21,9 @@ It stops before sending anything unless:
   config gives, with the decimals it reports (Circle's USDC is `CCW67TSZ…JMI75`, named
   `USDC:GA5ZSEJY…KZVN`);
 - the owner is an account no single key can act for or take over (two or more signers, each below
-  the medium and the high threshold, together reaching them) or a contract account;
+  the medium and the high threshold, together reaching them) and, on mainnet, its keys have signed
+  a transaction of its own together ([the owner account](#the-owner-account)); or it is a contract
+  account;
 - the fee recipient can hold every listed asset;
 - Circle's contract in the config burns the USDC in the config (cash outs to other chains);
 - every verifier runs the recorded verifier code before the vault is given it;
@@ -47,6 +49,28 @@ On 21 December it deployed the mainnet build with a two-of-two owner
 sending anything.
 On 23 December it deployed the build with payrolls, five verifiers and the vault, and every check
 below passed (testnet/deploy-kit/2026-12-23-payroll, vault `CAR6AIPT…`).
+
+### The owner account
+
+The vault's owner is fixed at the deploy, so a mistyped or lost second key could never be put
+right. `tools/owner.sh` opens the account and makes both keys sign one harmless transaction (it
+names the site on the account) before the vault is given it. Keep the second key somewhere else,
+on another device or a hardware wallet: the script only needs its address.
+
+```sh
+export GLOAM_MAINNET_RPC=<rpc>
+stellar keys generate gloam-owner --secure-store
+tools/owner.sh mainnet create <payer> gloam-owner <second key's G address>  # 5 XLM, from the payer
+tools/owner.sh mainnet prove gloam-owner   # then sign with the second key in Stellar Lab, and submit
+tools/owner.sh mainnet check <owner's G address>
+```
+
+`create` can be run again if it stops. `tools/owner.sh testnet` does the same with throwaway keys,
+where `prove` also takes the second key as an identity.
+
+On 25 December it ran whole on testnet with an owner made this way and USDC without a limit, and
+every check below passed (vault `CDNNCRCJ…`). One deploy step was refused for its sequence number,
+because another transaction of the payer had gone out in between, and the script sent it again.
 
 After a deploy:
 

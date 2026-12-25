@@ -22,6 +22,7 @@
 # default deploy/<network>/run-<time>); run again with the same folder to carry on.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. tools/owner-check.sh
 
 NET=${1:-}
 case "$NET" in
@@ -150,36 +151,18 @@ while read -r ASSET NAME DECIMALS; do
   [ "$GOT" = "$DECIMALS" ] || die "asset $NAME has $GOT decimals, the config says $DECIMALS"
 done <"$TMP/assets"
 
-# Nobody holding one key can act as the owner or become it: two or more signers, each below the
-# medium threshold (what Soroban checks for an account's authorization) and below the high one
-# (what changing the signers takes), and together able to reach
-# the medium and high thresholds, so the owner can still sign. A contract owner is a smart
-# account and is checked by whoever reviews its code.
+# Two or more keys, none able to act alone (tools/owner-check.sh). On mainnet they have also signed
+# something together: the owner is fixed, so a mistyped key could never be put right. A contract
+# owner is a smart account and is checked by whoever reviews its code.
 owner_check() {
   [[ "$OWNER" == C* ]] && { say "owner is a contract account: review its signing rules separately"; return 0; }
-  curl -sf "$HORIZON/accounts/$OWNER" -o "$TMP/owner.json" || { say "owner account $OWNER not found on $NET"; return 1; }
-  python3 - "$TMP/owner.json" <<'EOF'
-import json, sys
-a = json.load(open(sys.argv[1]))
-t = a["thresholds"]
-med, high = t["med_threshold"], t["high_threshold"]
-signers = [s for s in a["signers"] if s["weight"] > 0]
-top = max(s["weight"] for s in signers)
-total = sum(s["weight"] for s in signers)
-print(f"owner: {len(signers)} signers, weights {total} in all (largest {top}), thresholds medium {med} high {high}", file=sys.stderr)
-if total < max(med, high):
-    print("owner: its signers together cannot reach its thresholds, so it could never sign", file=sys.stderr)
-    sys.exit(1)
-if med <= top or high <= top:
-    print("owner: one of its keys alone reaches a threshold (medium: act as the owner, high: change its signers)", file=sys.stderr)
-sys.exit(0 if len(signers) >= 2 and top < min(med, high) else 1)
-EOF
+  owner_rule "$OWNER" "$HORIZON" && { [ "$NET" = testnet ] || owner_proved "$OWNER" "$HORIZON"; }
 }
 if ! owner_check; then
   if [ "$NET" = testnet ] && [ "${GLOAM_ALLOW_SINGLE_KEY_OWNER:-}" = 1 ]; then
     say "owner is a single key: allowed on testnet only"
   else
-    die "the owner $OWNER must need two or more of its keys, and be able to sign (set up its signers first)"
+    die "the owner $OWNER must need two or more of its keys, and have signed with them (tools/owner.sh)"
   fi
 fi
 
